@@ -330,4 +330,73 @@ class AdminPagePreviewTest extends TestCase {
         $this->assertSame( '1.2.0', $plugins[1]['installed_version'] );
         $this->assertSame( 'minor', $plugins[1]['update_type'] );
     }
+
+    /**
+     * Run a preview for a one-item queue and return the item.
+     *
+     * @param string $slug Queued slug.
+     * @return array Preview item.
+     */
+    private function previewItemFor( string $slug ): array {
+        global $bpi_test_json_responses, $bpi_test_transients;
+        $bpi_test_transients['bpi_queue_1'] = array(
+            'value' => array(
+                array(
+                    'slug'               => $slug,
+                    'file_path'          => '/tmp/' . $slug . '.zip',
+                    'file_name'          => $slug . '.zip',
+                    'file_size'          => 100,
+                    'plugin_name'        => 'Two',
+                    'plugin_version'     => '2.0.0',
+                    'plugin_author'      => self::AUTHOR_NAME,
+                    'plugin_description' => '',
+                    'requires_php'       => '',
+                    'requires_wp'        => '',
+                ),
+            ),
+        );
+        $this->adminPage->handlePreview();
+        return $bpi_test_json_responses[0]['data']['plugins'][0];
+    }
+
+    public function test_preview_prefers_active_plugin_file_in_shared_folder(): void {
+        global $bpi_test_installed_plugins, $bpi_test_options;
+        $bpi_test_installed_plugins = array(
+            'two/demo.php'      => array( 'Name' => 'Alpha', 'Version' => self::VERSION_100 ),
+            'two/secondary.php' => array( 'Name' => 'Zeta', 'Version' => self::VERSION_100 ),
+        );
+        $bpi_test_options['active_plugins'] = array( 'two/demo.php' );
+
+        $item = $this->previewItemFor( 'two' );
+
+        $this->assertSame( 'update', $item['action'] );
+        $this->assertSame( 'two/demo.php', $item['plugin_file'] );
+    }
+
+    public function test_preview_prefers_slug_named_file_when_none_is_active(): void {
+        global $bpi_test_installed_plugins, $bpi_test_options;
+        $bpi_test_installed_plugins = array(
+            'two/aaa.php' => array( 'Name' => 'Alpha', 'Version' => self::VERSION_100 ),
+            'two/two.php' => array( 'Name' => 'Two', 'Version' => self::VERSION_100 ),
+            'two/zzz.php' => array( 'Name' => 'Zeta', 'Version' => self::VERSION_100 ),
+        );
+        $bpi_test_options['active_plugins'] = array();
+
+        $item = $this->previewItemFor( 'two' );
+
+        $this->assertSame( 'two/two.php', $item['plugin_file'] );
+    }
+
+    public function test_preview_keeps_first_file_when_nothing_is_preferred(): void {
+        global $bpi_test_installed_plugins, $bpi_test_options;
+        $bpi_test_installed_plugins = array(
+            'two/aaa.php' => array( 'Name' => 'Alpha', 'Version' => self::VERSION_100 ),
+            'two/zzz.php' => array( 'Name' => 'Zeta', 'Version' => self::VERSION_100 ),
+        );
+        $bpi_test_options['active_plugins'] = array();
+
+        $item = $this->previewItemFor( 'two' );
+
+        $this->assertSame( 'two/aaa.php', $item['plugin_file'] );
+    }
 }

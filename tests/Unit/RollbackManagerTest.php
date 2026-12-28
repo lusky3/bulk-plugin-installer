@@ -317,4 +317,19 @@ class RollbackManagerTest extends TestCase {
         $this->manager->removePartialInstall( $this->tmpDir . '/nonexistent-plugin' );
         $this->assertTrue( true, 'removePartialInstall should not throw for missing dir' );
     }
+
+    public function test_is_inside_backup_dir_accepts_only_paths_within_backup_folder(): void {
+        $plugin = $this->tmpDir . '/plug';
+        mkdir( $plugin );
+        file_put_contents( $plugin . '/a.php', '<?php' );
+
+        $backup = $this->manager->createBackup( $plugin );
+
+        $this->assertIsString( $backup );
+        $this->assertTrue( $this->manager->isInsideBackupDir( $backup ) );
+        $this->assertFalse( $this->manager->isInsideBackupDir( WP_CONTENT_DIR . '/bpi-backups' ) );
+        $this->assertFalse( $this->manager->isInsideBackupDir( $this->tmpDir ) );
+        $this->assertFalse( $this->manager->isInsideBackupDir( $backup . '/../../' ) );
+        $this->assertFalse( $this->manager->isInsideBackupDir( $this->tmpDir . '/missing' ) );
+    }
 }
