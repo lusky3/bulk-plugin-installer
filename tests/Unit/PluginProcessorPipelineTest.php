@@ -611,4 +611,94 @@ class PluginProcessorPipelineTest extends TestCase {
         $this->assertSame( 'failed', $result['status'] );
         $this->assertSame( array(), $this->rollback->removed );
     }
+
+    // --- QA blockers on PR #29 ---------------------------------------
+
+    public function test_nested_only_plugin_does_not_count_as_installed(): void {
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array( 'demo/sub/inner.php' => array( 'Name' => 'Inner', 'Version' => '1.0.0' ) );
+        mkdir( $this->base . '/demo' );
+
+        $result = $this->processor->processPlugin( $this->item( array( 'action' => 'install' ) ) );
+
+        $this->assertSame( 'install', $result['action'] );
+        $this->assertSame( 'demo/demo.php', $this->processor->callSelect( 'demo', '' ) );
+    }
+
+    public function test_update_does_not_activate_other_plugin_in_active_folder(): void {
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array(
+            'demo/demo.php'      => array( 'Name' => 'Alpha', 'Version' => '2.0.0' ),
+            'demo/secondary.php' => array( 'Name' => 'Zeta', 'Version' => '2.0.0' ),
+        );
+        // Active before the update, but reported as not active for the resolved file.
+        $this->processor->activePlugins = array( 'demo/demo.php' => true );
+        mkdir( $this->base . '/demo' );
+
+        $result = $this->processor->processPlugin(
+            $this->item( array( 'action' => 'update', 'activate' => true, 'plugin_file' => 'demo/secondary.php' ) )
+        );
+
+        $this->assertSame( 'success', $result['status'] );
+        $this->assertNotContains( 'demo/secondary.php', $this->processor->activated );
+    }
+
+    public function test_update_in_a_recorded_batch_keeps_backup_path(): void {
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array( 'demo/demo.php' => array( 'Name' => 'Demo', 'Version' => '2.0.0' ) );
+        mkdir( $this->base . '/demo' );
+        $this->processor->setBatchRollbackManager(
+            new \BPIBatchRollbackManager( $this->rollback, new BPISettingsManager(), new BPILogManager() )
+        );
+        // handleAjaxProcess() sets this flag only while a manifest will be recorded.
+        $flag = new \ReflectionProperty( BPIPluginProcessor::class, 'recordingBatch' );
+        $flag->setValue( $this->processor, true );
+
+        $result = $this->processor->processPlugin( $this->item( array( 'action' => 'update' ) ) );
+
+        $this->assertSame( 'success', $result['status'] );
+        $this->assertSame( '/tmp/bpi-fake-backup', $result['backup_path'] );
+    }
+
+    public function test_cli_style_update_with_batch_manager_but_no_manifest_leaves_no_backup(): void {
+        $this->processor->setBatchRollbackManager(
+            new \BPIBatchRollbackManager( $this->rollback, new BPISettingsManager(), new BPILogManager() )
+        );
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array( 'demo/demo.php' => array( 'Name' => 'Demo', 'Version' => '2.0.0' ) );
+        mkdir( $this->base . '/demo' );
+
+        $result = $this->processor->processPlugin( $this->item( array( 'action' => 'update' ) ) );
+
+        $this->assertSame( 'success', $result['status'] );
+        $this->assertArrayNotHasKey( 'backup_path', $result );
+    }
+
+    public function test_update_that_renames_active_main_file_activates_new_main_file(): void {
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array( 'demo/old.php' => array( 'Name' => 'Old', 'Version' => '1.0.0' ) );
+        $this->processor->activePlugins = array( 'demo/old.php' => true );
+        mkdir( $this->base . '/demo' );
+        \Plugin_Upgrader::$on_install = function () {
+            global $bpi_test_installed_plugins;
+            $bpi_test_installed_plugins = array( 'demo/main.php' => array( 'Name' => 'Main', 'Version' => '2.0.0' ) );
+            return true;
+        };
+
+        $result = $this->processor->processPlugin( $this->item( array( 'action' => 'update', 'activate' => true ) ) );
+
+        $this->assertSame( 'success', $result['status'] );
+        $this->assertTrue( $result['activated'] );
+        $this->assertSame( array( 'demo/main.php' ), $this->processor->activated );
+    }
+
+    public function test_update_without_batch_manager_does_not_keep_backup_path(): void {
+        global $bpi_test_installed_plugins;
+        $bpi_test_installed_plugins = array( 'demo/demo.php' => array( 'Name' => 'Demo', 'Version' => '2.0.0' ) );
+        mkdir( $this->base . '/demo' );
+
+        $result = $this->processor->processPlugin( $this->item( array( 'action' => 'update' ) ) );
+
+        $this->assertArrayNotHasKey( 'backup_path', $result );
+    }
 }

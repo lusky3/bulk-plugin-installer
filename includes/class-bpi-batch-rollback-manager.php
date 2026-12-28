@@ -40,6 +40,11 @@ class BPIBatchRollbackManager {
     private const ACTIVE_BATCHES_KEY = 'bpi_active_batches';
 
     /**
+     * Option holding backup paths and expiry per batch, so cleanup still works after the manifest transient expires.
+     */
+    private const BACKUP_REGISTRY_KEY = 'bpi_backup_registry';
+
+    /**
      * Success message for batch rollback completion.
      */
     private const MSG_ROLLBACK_SUCCESS = 'Batch rollback completed successfully.';
@@ -132,6 +137,7 @@ class BPIBatchRollbackManager {
         }
 
         set_transient( self::BATCH_TRANSIENT_PREFIX . $batch_id, $manifest, $expiration );
+        $this->registerBackups( $batch_id, $manifest['plugins'] ?? array(), time() + $expiration );
 
         // Track this batch ID in the active batches list.
         if ( $this->acquireBatchListLock() ) {
@@ -176,9 +182,15 @@ class BPIBatchRollbackManager {
 
         do_action( 'bpi_before_batch_rollback', $batch_id, $manifest );
 
+        // The transient is already gone, so mark the backups as in use: an expiry
+        // cleanup that runs meanwhile must not delete what is being restored.
+        $this->markBackupsInUse( $batch_id );
+
         foreach ( $plugins as $plugin ) {
             $this->rollbackSinglePlugin( $plugin, $results, $failures );
         }
+
+        $this->settleBackups( $batch_id );
 
         do_action( 'bpi_after_batch_rollback', $batch_id, $results, $failures );
 
@@ -293,6 +305,7 @@ class BPIBatchRollbackManager {
                 'message' => $restore_result->get_error_message(),
             );
         } else {
+            $this->rollback->cleanupBackup( $backup_path );
             $results[] = array(
                 'slug'    => $slug,
                 'action'  => 'restore',
@@ -367,6 +380,116 @@ class BPIBatchRollbackManager {
             update_option( self::ACTIVE_BATCHES_KEY, $still_active, false );
             $this->releaseBatchListLock();
         }
+
+        $this->cleanupExpiredRegistry();
+    }
+
+    /**
+     * Remember the backups of a batch, with their expiry, outside the transient.
+     *
+     * The manifest transient expires together with the batch, so its backup
+     * paths would otherwise be lost before cleanup could use them.
+     *
+     * @param string $batch_id Batch identifier.
+     * @param array  $plugins  Manifest plugin results.
+     * @param int    $expires  Expiry timestamp.
+     */
+    private function registerBackups( string $batch_id, array $plugins, int $expires ): void {
+        $paths = array();
+        foreach ( $plugins as $plugin ) {
+            if ( ! empty( $plugin['backup_path'] ) ) {
+                $paths[] = (string) $plugin['backup_path'];
+            }
+        }
+        if ( array() === $paths ) {
+            return;
+        }
+        $registry              = $this->getBackupRegistry();
+        $registry[ $batch_id ] = array(
+            'expires' => $expires,
+            'paths'   => $paths,
+        );
+        update_option( self::BACKUP_REGISTRY_KEY, $registry, false );
+    }
+
+    /**
+     * Flag a batch's backups as being restored right now.
+     *
+     * @param string $batch_id Batch identifier.
+     */
+    private function markBackupsInUse( string $batch_id ): void {
+        $registry = $this->getBackupRegistry();
+        if ( isset( $registry[ $batch_id ] ) ) {
+            $registry[ $batch_id ]['in_use'] = time();
+            update_option( self::BACKUP_REGISTRY_KEY, $registry, false );
+        }
+    }
+
+    /**
+     * After a rollback, forget backups that were restored and keep the rest until expiry.
+     *
+     * @param string $batch_id Batch identifier.
+     */
+    private function settleBackups( string $batch_id ): void {
+        $registry = $this->getBackupRegistry();
+        if ( ! isset( $registry[ $batch_id ] ) ) {
+            return;
+        }
+        $left = array();
+        foreach ( $registry[ $batch_id ]['paths'] as $path ) {
+            if ( is_dir( $path ) ) {
+                $left[] = $path;
+            }
+        }
+        if ( array() === $left ) {
+            unset( $registry[ $batch_id ] );
+        } else {
+            $registry[ $batch_id ]['paths'] = $left;
+            unset( $registry[ $batch_id ]['in_use'] );
+        }
+        update_option( self::BACKUP_REGISTRY_KEY, $registry, false );
+    }
+
+    /**
+     * Delete the backups of every batch whose retention period has passed.
+     */
+    private function cleanupExpiredRegistry(): void {
+        $registry = $this->getBackupRegistry();
+        $changed  = false;
+
+        foreach ( $registry as $batch_id => $entry ) {
+            $expires = (int) ( $entry['expires'] ?? 0 );
+            $in_use  = (int) ( $entry['in_use'] ?? 0 );
+            if ( $in_use > 0 && time() - $in_use < 3600 ) {
+                continue;
+            }
+            // Without its manifest a batch can no longer be rolled back, so its backups are dead weight too.
+            $manifest_gone = false === get_transient( self::BATCH_TRANSIENT_PREFIX . $batch_id );
+            if ( time() <= $expires && ! $manifest_gone ) {
+                continue;
+            }
+            foreach ( (array) ( $entry['paths'] ?? array() ) as $path ) {
+                if ( $this->rollback->isInsideBackupDir( (string) $path ) ) {
+                    $this->rollback->cleanupBackup( (string) $path );
+                }
+            }
+            unset( $registry[ $batch_id ] );
+            $changed = true;
+        }
+
+        if ( $changed ) {
+            update_option( self::BACKUP_REGISTRY_KEY, $registry, false );
+        }
+    }
+
+    /**
+     * Get the backup registry option.
+     *
+     * @return array Map of batch ID to expiry, backup paths and in-use marker.
+     */
+    private function getBackupRegistry(): array {
+        $registry = get_option( self::BACKUP_REGISTRY_KEY, array() );
+        return is_array( $registry ) ? $registry : array();
     }
 
     /**

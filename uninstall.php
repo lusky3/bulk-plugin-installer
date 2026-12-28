@@ -31,6 +31,7 @@ $bpi_options = array(
     'bpi_delete_data_on_uninstall',
     'bpi_profiles',
     'bpi_active_batches',
+    'bpi_backup_registry',
 );
 
 foreach ( $bpi_options as $option ) {

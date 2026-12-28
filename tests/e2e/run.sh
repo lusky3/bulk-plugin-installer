@@ -14,9 +14,17 @@ npx --yes @wp-playground/cli@3.1.72 server \
   --php="$PHP_VERSION" --wp="$WP_VERSION" --login --port="$PORT" \
   --blueprint="$ROOT/tests/e2e/blueprint.json" \
   --mount="$UPLOADS:/wordpress/wp-content/uploads" \
+  --mount="$ROOT/tests/e2e/mu:/wordpress/wp-content/mu-plugins" \
   --mount="$ROOT:/wordpress/wp-content/plugins/bulk-plugin-installer" >"$LOG" 2>&1 &
 PID=$!
-trap 'kill "$PID" 2>/dev/null || true; wait "$PID" 2>/dev/null || true' EXIT
+cleanup() {
+  pkill -P "$PID" 2>/dev/null || true
+  kill "$PID" 2>/dev/null || true
+  wait "$PID" 2>/dev/null || true
+  # The server child can outlive the npx wrapper and keep the port.
+  fuser -k "$PORT/tcp" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
 
 for _ in $(seq 120); do
   if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/wp-login.php" 2>/dev/null; then READY=1; break; fi

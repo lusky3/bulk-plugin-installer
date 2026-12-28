@@ -63,6 +63,16 @@ class BPIPluginProcessor {
     private ?BPIBatchRollbackManager $batchRollbackManager = null;
 
     /**
+     * Whether the running batch will be recorded as a rollback manifest.
+     *
+     * Only then is the backup of a successful update kept; otherwise nothing
+     * could ever restore or clean it up.
+     *
+     * @var bool
+     */
+    private bool $recordingBatch = false;
+
+    /**
      * Results from the current batch.
      *
      * @var array
@@ -315,7 +325,12 @@ class BPIPluginProcessor {
         // Sanitize and validate each plugin entry.
         $selected = $this->sanitizeSelectedPlugins( $selected );
 
-        $results = $this->processBatch( $selected, $dry_run );
+        $this->recordingBatch = ! $dry_run && null !== $this->batchRollbackManager;
+        try {
+            $results = $this->processBatch( $selected, $dry_run );
+        } finally {
+            $this->recordingBatch = false;
+        }
         $summary = $this->getBatchSummary();
 
         // Record batch manifest for rollback (skip for dry runs).
@@ -351,7 +366,13 @@ class BPIPluginProcessor {
 
         wp_send_json_success(
             array(
-                'results'  => $results,
+                'results'  => array_map(
+                    static function ( $r ) {
+                        unset( $r['backup_path'] );
+                        return $r;
+                    },
+                    $results
+                ),
                 'summary'  => $summary,
                 'batch_id' => $this->batchId,
             )
@@ -643,7 +664,7 @@ class BPIPluginProcessor {
             wp_clean_plugins_cache( false );
         }
 
-        $found = function_exists( 'get_plugins' ) ? array_keys( get_plugins( '/' . $slug ) ) : array();
+        $found = $this->listFolderPluginFiles( $slug );
         if ( array() === $found ) {
             return '' !== $fallback ? $fallback : $slug . '/' . $slug . '.php';
         }
@@ -675,6 +696,22 @@ class BPIPluginProcessor {
     }
 
     /**
+     * Plugin files directly in the slug folder that are currently active.
+     *
+     * @param string $slug Plugin slug.
+     * @return string[] Filenames relative to the plugin folder.
+     */
+    private function activeFolderPluginFiles( string $slug ): array {
+        $active = array();
+        foreach ( $this->listFolderPluginFiles( $slug ) as $file ) {
+            if ( $this->isPluginActive( $slug . '/' . $file ) ) {
+                $active[] = $file;
+            }
+        }
+        return $active;
+    }
+
+    /**
      * Check whether a plugin directory exists on disk.
      *
      * @param string $slug Plugin slug.
@@ -698,7 +735,29 @@ class BPIPluginProcessor {
         if ( function_exists( 'wp_clean_plugins_cache' ) ) {
             wp_clean_plugins_cache( false );
         }
-        return function_exists( 'get_plugins' ) && array() !== get_plugins( '/' . $slug );
+        return array() !== $this->listFolderPluginFiles( $slug );
+    }
+
+    /**
+     * List plugin files that sit directly in a plugin folder.
+     *
+     * Core `get_plugins()` also scans one subfolder level, but WordPress only
+     * treats `<slug>/*.php` as that folder's plugins, so nested files are ignored.
+     *
+     * @param string $slug Plugin slug.
+     * @return string[] Filenames relative to the plugin folder.
+     */
+    private function listFolderPluginFiles( string $slug ): array {
+        if ( ! function_exists( 'get_plugins' ) ) {
+            return array();
+        }
+        $files = array();
+        foreach ( array_keys( get_plugins( '/' . $slug ) ) as $file ) {
+            if ( ! str_contains( (string) $file, '/' ) ) {
+                $files[] = (string) $file;
+            }
+        }
+        return $files;
     }
 
     /**
@@ -814,6 +873,8 @@ class BPIPluginProcessor {
             }
         }
 
+        $previously_active = 'update' === $action ? $this->activeFolderPluginFiles( $slug ) : array();
+
         // Perform the install or update.
         $install_result = $this->runUpgrader( $action, $file_path, $plugin_file );
 
@@ -821,9 +882,15 @@ class BPIPluginProcessor {
             return $this->handleInstallFailure( $install_result, $result, $backup_path, $log_ctx, $dir_existed_before );
         }
 
-        // Success — clean up backup if it was an update.
+        // Success: keep the backup of an update so a batch rollback can restore it.
+        // It is removed when the rollback completes or the manifest expires. Without
+        // a batch manifest nothing could ever use it, so clean it up right away.
         if ( 'update' === $action && '' !== $backup_path ) {
-            $this->rollback->cleanupBackup( $backup_path );
+            if ( $this->recordingBatch ) {
+                $result['backup_path'] = $backup_path;
+            } else {
+                $this->rollback->cleanupBackup( $backup_path );
+            }
         }
 
         $result['status']     = 'success';
@@ -835,7 +902,7 @@ class BPIPluginProcessor {
 
         $plugin_file = $this->resolveInstalledPluginFile( $slug, $known_plugin_file );
 
-        $this->handleActivation( $plugin_data, $plugin_file, $result );
+        $this->handleActivation( $plugin_data, $plugin_file, $result, $previously_active );
 
         $this->logOperation( $log_ctx + array( 'status' => 'success', 'messages' => $result['messages'] ) );
         return $result;
@@ -951,16 +1018,23 @@ class BPIPluginProcessor {
     /**
      * Handle plugin activation after successful install/update.
      *
-     * @param array  $plugin_data Plugin data array.
-     * @param string $plugin_file Plugin file path.
-     * @param array  &$result     Result array (modified by reference).
+     * @param array    $plugin_data       Plugin data array.
+     * @param string   $plugin_file       Plugin file path.
+     * @param array    &$result           Result array (modified by reference).
+     * @param string[] $previously_active Files in the folder that were active before an update.
      */
-    private function handleActivation( array $plugin_data, string $plugin_file, array &$result ): void {
+    private function handleActivation( array $plugin_data, string $plugin_file, array &$result, array $previously_active = array() ): void {
         // For updates: if the plugin is already active, report it as activated
         // without calling wpActivatePlugin again.
         $action = $plugin_data['action'] ?? 'install';
         if ( 'update' === $action && $this->isPluginActive( $plugin_file ) ) {
             $result['activated'] = true;
+            return;
+        }
+
+        // An update never activates a different plugin in a folder that already had an
+        // active one, unless every previously active file is gone (renamed main file).
+        if ( 'update' === $action && array() !== array_intersect( $previously_active, $this->listFolderPluginFiles( (string) dirname( $plugin_file ) ) ) ) {
             return;
         }
 

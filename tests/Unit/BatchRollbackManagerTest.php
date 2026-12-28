@@ -485,4 +485,105 @@ class BatchRollbackManagerTest extends TestCase {
             ),
         );
     }
+
+    // ------------------------------------------------------------------
+    // Backup registry (outlives the manifest transient)
+    // ------------------------------------------------------------------
+
+    private function recordUpdateBatch( string $id, string $path ): void {
+        $this->manager->recordBatch(
+            $id,
+            array( 'plugins' => array( array( 'slug' => 'p', 'action' => 'update', 'status' => 'success', 'backup_path' => $path ) ) )
+        );
+    }
+
+    public function test_cleanup_expired_removes_backups_after_manifest_transient_is_gone(): void {
+        global $bpi_test_transients;
+        $this->recordUpdateBatch( 'reg_1', '/backups/p_1' );
+        unset( $bpi_test_transients['bpi_batch_reg_1'] );
+
+        $this->rollback->method( 'isInsideBackupDir' )->willReturn( true );
+        $this->rollback->expects( $this->once() )->method( 'cleanupBackup' )->with( '/backups/p_1' );
+
+        $this->manager->cleanupExpired();
+
+        $this->assertArrayNotHasKey( 'reg_1', get_option( 'bpi_backup_registry', array() ) );
+    }
+
+    public function test_cleanup_expired_never_deletes_paths_outside_backup_dir(): void {
+        global $bpi_test_transients;
+        $this->recordUpdateBatch( 'reg_2', '/etc/elsewhere' );
+        unset( $bpi_test_transients['bpi_batch_reg_2'] );
+
+        $this->rollback->method( 'isInsideBackupDir' )->willReturn( false );
+        $this->rollback->expects( $this->never() )->method( 'cleanupBackup' );
+
+        $this->manager->cleanupExpired();
+    }
+
+    public function test_cleanup_expired_keeps_live_batch_backups(): void {
+        $this->recordUpdateBatch( 'reg_3', '/backups/p_3' );
+
+        $this->rollback->method( 'isInsideBackupDir' )->willReturn( true );
+        $this->rollback->expects( $this->never() )->method( 'cleanupBackup' );
+
+        $this->manager->cleanupExpired();
+
+        $this->assertArrayHasKey( 'reg_3', get_option( 'bpi_backup_registry', array() ) );
+    }
+
+    public function test_cleanup_expired_skips_backups_being_restored(): void {
+        $this->recordUpdateBatch( 'reg_4', '/backups/p_4' );
+        $registry                     = get_option( 'bpi_backup_registry', array() );
+        $registry['reg_4']['in_use']  = time();
+        update_option( 'bpi_backup_registry', $registry );
+        // Transient is gone, as it is during rollbackBatch().
+        global $bpi_test_transients;
+        unset( $bpi_test_transients['bpi_batch_reg_4'] );
+
+        $this->rollback->method( 'isInsideBackupDir' )->willReturn( true );
+        $this->rollback->expects( $this->never() )->method( 'cleanupBackup' );
+
+        $this->manager->cleanupExpired();
+
+        $this->assertArrayHasKey( 'reg_4', get_option( 'bpi_backup_registry', array() ) );
+    }
+
+    public function test_cleanup_expired_deletes_past_expiry_even_with_manifest(): void {
+        $this->recordUpdateBatch( 'reg_5', '/backups/p_5' );
+        $registry                    = get_option( 'bpi_backup_registry', array() );
+        $registry['reg_5']['expires'] = time() - 10;
+        update_option( 'bpi_backup_registry', $registry );
+
+        $this->rollback->method( 'isInsideBackupDir' )->willReturn( true );
+        $this->rollback->expects( $this->atLeastOnce() )->method( 'cleanupBackup' );
+
+        $this->manager->cleanupExpired();
+
+        $this->assertArrayNotHasKey( 'reg_5', get_option( 'bpi_backup_registry', array() ) );
+    }
+
+    public function test_rollback_keeps_registry_entry_when_restore_fails_and_backup_remains(): void {
+        $dir = sys_get_temp_dir() . '/bpi_reg_' . uniqid();
+        mkdir( $dir );
+        $this->recordUpdateBatch( 'reg_6', $dir );
+        $this->rollback->method( 'restoreBackup' )->willReturn( new \WP_Error( 'x', 'restore failed' ) );
+
+        $result = $this->manager->rollbackBatch( 'reg_6' );
+
+        $this->assertFalse( $result['success'] );
+        $registry = get_option( 'bpi_backup_registry', array() );
+        $this->assertSame( array( $dir ), $registry['reg_6']['paths'] );
+        $this->assertArrayNotHasKey( 'in_use', $registry['reg_6'] );
+        rmdir( $dir );
+    }
+
+    public function test_successful_rollback_forgets_the_backup(): void {
+        $this->recordUpdateBatch( 'reg_7', '/backups/p_7' );
+        $this->rollback->method( 'restoreBackup' )->willReturn( true );
+
+        $this->manager->rollbackBatch( 'reg_7' );
+
+        $this->assertArrayNotHasKey( 'reg_7', get_option( 'bpi_backup_registry', array() ) );
+    }
 }

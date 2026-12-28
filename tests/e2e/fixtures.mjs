@@ -64,6 +64,20 @@ export function buildFixtures(dir) {
   write('e2e-flat-1.0.0.zip', [['e2e-flat.php', header('E2E Flat', '1.0.0')]]);
   write('e2e-flat-2.0.0.zip', [['e2e-flat.php', header('E2E Flat', '2.0.0')]]);
   write('e2e-unticked-1.0.0.zip', [['e2e-unticked/e2e-unticked.php', header('E2E Unticked', '1.0.0')]]);
+  // Folder holding only a nested plugin (sub/inner.php): not a plugin of its own.
+  write('e2e-nest-1.0.0.zip', [['e2e-nest/e2e-nest.php', header('E2E Nest', '1.0.0')]]);
+  // Two plugin files in one folder; the folder's demo.php is active and secondary.php is not.
+  write('e2e-two-2.0.0.zip', [
+    ['e2e-two/demo.php', header('Alpha E2E Two Demo', '2.0.0')],
+    ['e2e-two/secondary.php', header('Zeta E2E Two Secondary', '2.0.0')],
+  ]);
+  write('e2e-rb-1.0.0.zip', [['e2e-rb/e2e-rb.php', header('E2E Rollback', '1.0.0')]]);
+  write('e2e-rb-2.0.0.zip', [['e2e-rb/e2e-rb.php', header('E2E Rollback', '2.0.0')]]);
+  // Active plugin whose update renames the main file.
+  write('e2e-ren-1.0.0.zip', [['e2e-ren/e2e-ren.php', header('E2E Rename', '1.0.0')]]);
+  write('e2e-ren-2.0.0.zip', [['e2e-ren/main.php', header('E2E Rename', '2.0.0')]]);
+  write('e2e-exp-1.0.0.zip', [['e2e-exp/e2e-exp.php', header('E2E Expire', '1.0.0')]]);
+  write('e2e-exp-2.0.0.zip', [['e2e-exp/e2e-exp.php', header('E2E Expire', '2.0.0')]]);
   return out;
 }
 

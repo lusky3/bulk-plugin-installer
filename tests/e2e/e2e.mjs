@@ -162,6 +162,48 @@ check('flat ZIP updated to v2.0.0 and still active', row?.active === true && row
 const rows = (await req('/wp-admin/plugins.php')).text.match(/data-plugin="e2e-flat[^/"]*\//g) || [];
 check('flat ZIP did not create a second copy', new Set(rows).size === 1, JSON.stringify(rows));
 
+// 9. A folder whose only plugin file is nested (sub/inner.php) is not an installed plugin.
+r = await flow('e2e-nest-1.0.0.zip');
+check('nested-only folder previews as install', r.item?.action === 'install', JSON.stringify(r.item));
+check('nested-only folder is reported as failed, not updated', r.result?.status === 'failed' && r.result?.action === 'install', show(r));
+check('nested-only folder keeps keep.txt', (await req('/wp-content/plugins/e2e-nest/keep.txt')).text.includes('must survive'));
+check('nested-only folder keeps sub/inner.php', (await req('/wp-content/plugins/e2e-nest/sub/inner.php')).status !== 404);
+
+// 10. Update of a folder with two plugins must not activate the inactive one.
+const fileRow = async (file) => {
+  const t = (await req('/wp-admin/plugins.php')).text;
+  const m2 = t.match(new RegExp(`<tr class=['"]([^'"]*)['"][^>]*data-plugin="${file.replace('/', '\\/')}"`, 's'));
+  return m2 ? /\bactive\b/.test(m2[1]) : null;
+};
+r = await flow('e2e-two-2.0.0.zip');
+check('two-plugin folder update succeeds', r.result?.status === 'success' && r.result?.action === 'update', show(r));
+check('two-plugin folder preview picks the active plugin file', r.item?.plugin_file === 'e2e-two/demo.php', JSON.stringify(r.item));
+check('two-plugin folder: demo.php stays active', (await fileRow('e2e-two/demo.php')) === true);
+check('two-plugin folder: secondary.php stays inactive', (await fileRow('e2e-two/secondary.php')) === false);
+
+// 11. Batch rollback after an update restores the previous version.
+await flow('e2e-rb-1.0.0.zip');
+r = await flow('e2e-rb-2.0.0.zip');
+check('rollback fixture updated to v2.0.0', r.result?.status === 'success' && (await pluginRow('e2e-rb'))?.version === '2.0.0', show(r));
+check('backup path is not exposed to the client', !('backup_path' in (r.result || {})), show(r));
+const rb = await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_batch_rollback', _wpnonce: A.rollbackNonce, batch_id: r.raw?.data?.batch_id ?? '' }) });
+check('batch rollback succeeds', parse(rb.text).success === true, rb.text.slice(0, 300));
+check('batch rollback restores v1.0.0', (await pluginRow('e2e-rb'))?.version === '1.0.0', JSON.stringify(await pluginRow('e2e-rb')));
+
+// 12. Update that renames the main file of an active plugin, Activate ticked: new main file is active.
+await flow('e2e-ren-1.0.0.zip');
+r = await flow('e2e-ren-2.0.0.zip');
+check('renamed-main update succeeds', r.result?.status === 'success' && r.result?.action === 'update', show(r));
+check('renamed-main update activates the new main file', (await fileRow('e2e-ren/main.php')) === true && r.result?.activated === true, show(r));
+
+// 13. Backups of successful updates are deleted once the batch expires.
+const backups = async () => parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_backups' }) })).text).backups || [];
+await flow('e2e-exp-1.0.0.zip');
+await flow('e2e-exp-2.0.0.zip');
+check('update backup is kept for rollback', (await backups()).some((b) => b.startsWith('e2e-exp_')), JSON.stringify(await backups()));
+await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_expire' }) });
+check('expired batch backups are removed by the cleanup cron', !(await backups()).some((b) => b.startsWith('e2e-exp_')), JSON.stringify(await backups()));
+
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed:\n - ${failures.join('\n - ')}`);
   process.exit(1);

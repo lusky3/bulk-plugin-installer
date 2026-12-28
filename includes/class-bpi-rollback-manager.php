@@ -168,6 +168,21 @@ class BPIRollbackManager {
     }
 
     /**
+     * Whether a path resolves to a location inside the backup folder.
+     *
+     * @param string $path Absolute path to check.
+     * @return bool True when the path exists and is strictly inside the backup folder.
+     */
+    public function isInsideBackupDir( string $path ): bool {
+        $real = realpath( $path );
+        $base = realpath( $this->getBackupBaseDir() );
+        if ( false === $real || false === $base ) {
+            return false;
+        }
+        return str_starts_with( $real, rtrim( $base, '/\\' ) . DIRECTORY_SEPARATOR );
+    }
+
+    /**
      * Remove a partially installed plugin directory.
      *
      * Used to clean up after a failed new install.
