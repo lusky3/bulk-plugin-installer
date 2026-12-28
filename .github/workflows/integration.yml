@@ -20,14 +20,13 @@ jobs:
   integration:
     name: WP ${{ matrix.wp-version }} (PHP ${{ matrix.php-version }})
     runs-on: ubuntu-26.04
-    continue-on-error: ${{ matrix.php-version == '8.5' }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         php-version: ['8.3', '8.4', '8.5']
-        wp-version: ['6.7', '6.8', '6.9', '7.0']
+        wp-version: ['6.8', '6.9', '7.0', '7.1', '7.2']
 
     services:
       mysql:
@@ -185,14 +184,13 @@ jobs:
   integration-multisite:
     name: Multisite (PHP ${{ matrix.php-version }} / WP ${{ matrix.wp-version }})
     runs-on: ubuntu-26.04
-    continue-on-error: ${{ matrix.php-version == '8.5' }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
         php-version: ['8.3', '8.4', '8.5']
-        wp-version: ['6.7', '6.8', '6.9', '7.0']
+        wp-version: ['6.8', '6.9', '7.0', '7.1', '7.2']
 
     services:
       mysql:
