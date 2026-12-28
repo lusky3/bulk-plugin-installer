@@ -1,0 +1,53 @@
+name: E2E Tests
+
+# Drives the real browser flow (upload -> preview -> process) over HTTP against
+# a real WordPress served by WordPress Playground. Unit tests stub the upgrader,
+# so only this job can catch breakage in the core upgrader integration.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'includes/**'
+      - 'assets/**'
+      - 'bulk-plugin-installer.php'
+      - 'tests/e2e/**'
+      - '.github/workflows/e2e.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'includes/**'
+      - 'assets/**'
+      - 'bulk-plugin-installer.php'
+      - 'tests/e2e/**'
+      - '.github/workflows/e2e.yml'
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: E2E WP ${{ matrix.wp-version }} (PHP ${{ matrix.php-version }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - php-version: '8.3'
+            wp-version: '6.9'
+          - php-version: '8.4'
+            wp-version: '7.0'
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Run E2E suite
+        run: bash tests/e2e/run.sh "${{ matrix.php-version }}" "${{ matrix.wp-version }}" 9400

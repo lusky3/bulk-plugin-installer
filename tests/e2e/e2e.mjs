@@ -1,0 +1,169 @@
+// Drives the real browser flow (upload -> preview -> process) over HTTP
+// against a running WordPress with this plugin active.
+// Usage: BPI_E2E_UPLOADS=<host dir mounted as wp-content/uploads> node tests/e2e/e2e.mjs <base-url>
+// The uploads directory is mounted from the host so the suite can damage a
+// queued ZIP between upload and process, as a real disk fault or race would.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { buildFixtures } from './fixtures.mjs';
+
+const base = process.argv[2];
+if (!base) {
+  console.error('usage: node e2e.mjs <base-url>');
+  process.exit(2);
+}
+const zips = buildFixtures(fs.mkdtempSync(path.join(os.tmpdir(), 'bpi-e2e-')));
+const uploads = process.env.BPI_E2E_UPLOADS;
+if (!uploads) {
+  console.error('BPI_E2E_UPLOADS is required');
+  process.exit(2);
+}
+const jar = {};
+const failures = [];
+
+async function req(u, o = {}) {
+  let url = new URL(u, base).href;
+  for (let i = 0; i < 8; i++) {
+    const cookie = Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+    const r = await fetch(url, { ...o, redirect: 'manual', headers: { ...(o.headers || {}), cookie } });
+    for (const c of r.headers.getSetCookie()) {
+      const [p] = c.split(';');
+      const j = p.indexOf('=');
+      jar[p.slice(0, j)] = p.slice(j + 1);
+    }
+    if ([301, 302].includes(r.status)) {
+      url = new URL(r.headers.get('location'), url).href;
+      o = {};
+      continue;
+    }
+    return { status: r.status, text: await r.text() };
+  }
+  throw new Error('too many redirects');
+}
+
+const parse = (t) => { try { return JSON.parse(t); } catch { return { raw: t.slice(0, 400) }; } };
+function check(label, cond, detail = '') {
+  console.log(`${cond ? 'PASS' : 'FAIL'}  ${label}${cond ? '' : '  -> ' + detail}`);
+  if (!cond) failures.push(label);
+}
+
+await req('/wp-admin/plugins.php');
+let page = await req('/wp-admin/plugins.php?page=bpi-bulk-upload');
+if (!page.text.includes('bpiAdmin')) page = await req('/wp-admin/plugin-install.php?page=bpi-bulk-upload');
+const m = page.text.match(/var bpiAdmin = (\{.*?\});/s);
+if (!m) {
+  console.error('bpiAdmin not found; is the plugin active?', page.status, page.text.slice(0, 500));
+  process.exit(1);
+}
+const A = JSON.parse(m[1]);
+const ajax = '/wp-admin/admin-ajax.php';
+
+async function upload(zip) {
+  const f = new FormData();
+  f.append('action', 'bpi_upload');
+  f.append('_wpnonce', A.uploadNonce);
+  f.append('plugin_zip', new Blob([fs.readFileSync(zips[zip])]), zip);
+  return req(ajax, { method: 'POST', body: f });
+}
+
+// Mirrors what the admin JS sends: every field of the preview item.
+function truncateQueued(slug) {
+  const dir = path.join(uploads, 'bpi-tmp');
+  const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
+  if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${dir}`);
+  for (const f of files) fs.truncateSync(path.join(dir, f), 40);
+}
+
+async function flow(zip, { activate = true, corrupt = false } = {}) {
+  const slug = zip.replace(/-\d+\.\d+\.\d+\.zip$/, '');
+  const up = await upload(zip);
+  const pv = await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_preview', _wpnonce: A.previewNonce }) });
+  const pj = parse(pv.text);
+  const item = (pj.data?.plugins || []).filter((x) => x.slug === slug).pop();
+  if (!item) return { up, pj, item: null, result: null };
+  if (corrupt) truncateQueued(slug);
+  const b = new URLSearchParams({ action: 'bpi_process', _wpnonce: A.processNonce, dry_run: '0' });
+  for (const k of ['slug', 'plugin_name', 'plugin_version', 'action', 'installed_version', 'file_path', 'plugin_file']) {
+    b.set(`selected_plugins[0][${k}]`, item[k] ?? '');
+  }
+  b.set('selected_plugins[0][activate]', activate ? 'true' : 'false');
+  const pr = await req(ajax, { method: 'POST', body: b });
+  const qj = parse(pr.text);
+  return { up, pj, item, status: pr.status, result: qj.data?.results?.[0] ?? null, raw: qj };
+}
+
+async function pluginRow(slug) {
+  const r = await req('/wp-admin/plugins.php');
+  const row = r.text.match(new RegExp(`<tr class=['"]([^'"]*)['"][^>]*data-plugin="${slug}/[^"]*".*?</tr>`, 's'));
+  if (!row) return null;
+  return { active: /\bactive\b/.test(row[1]), version: (row[0].match(/Version ([\d.]+)/) || [])[1] };
+}
+const show = (r) => JSON.stringify(r.result ?? r.raw ?? r.pj).slice(0, 400);
+
+// 1. New install + activate (the original #24 failure: "File path missing").
+let r = await flow('e2e-simple-1.0.0.zip');
+check('preview item carries file_path', !!r.item?.file_path, JSON.stringify(r.item));
+check('new install succeeds', r.result?.status === 'success' && r.result?.action === 'install', show(r));
+check('new install is activated', r.result?.activated === true, show(r));
+let row = await pluginRow('e2e-simple');
+check('e2e-simple is installed, active, v1.0.0', row?.active === true && row?.version === '1.0.0', JSON.stringify(row));
+
+// 2. Main file name differs from the slug.
+r = await flow('e2e-diff-1.0.0.zip');
+check('differently named main file installs', r.result?.status === 'success', show(r));
+check('differently named main file activates without error', r.result?.activated === true && !/could not be activated/.test((r.result?.messages || []).join(' ')), show(r));
+row = await pluginRow('e2e-diff');
+check('e2e-diff is installed and active', row?.active === true && row?.version === '1.0.0', JSON.stringify(row));
+
+// 3. Update an active plugin from an uploaded ZIP.
+r = await flow('e2e-simple-2.0.0.zip');
+check('update succeeds', r.result?.status === 'success' && r.result?.action === 'update', show(r));
+row = await pluginRow('e2e-simple');
+check('updated plugin is v2.0.0 (uploaded ZIP, not wordpress.org)', row?.version === '2.0.0', JSON.stringify(row));
+check('updated plugin is still active', row?.active === true, JSON.stringify(row));
+
+// 4. Corrupt ZIP on a new install is reported as failed and leaves nothing behind.
+r = await flow('e2e-corrupt-1.0.0.zip', { corrupt: true });
+check('corrupt ZIP is reported as failed', r.result?.status === 'failed', show(r));
+check('corrupt ZIP leaves no plugin behind', (await pluginRow('e2e-corrupt')) === null);
+const leftover = await req('/wp-content/plugins/e2e-corrupt/e2e-corrupt.php');
+check('corrupt ZIP leaves no folder behind', leftover.status === 404, `status ${leftover.status}`);
+
+// 5. Corrupt ZIP on update fails and the installed plugin is untouched.
+r = await flow('e2e-simple-3.0.0.zip', { corrupt: true });
+check('corrupt update is reported as failed', r.result?.status === 'failed', show(r));
+row = await pluginRow('e2e-simple');
+check('failed update keeps v2.0.0 and stays active', row?.version === '2.0.0' && row?.active === true, JSON.stringify(row));
+
+// 6. Pre-existing non-plugin folder: failed, and left intact.
+r = await flow('e2e-existing-1.0.0.zip');
+check('pre-existing folder is reported as failed', r.result?.status === 'failed', show(r));
+const keep = await req('/wp-content/plugins/e2e-existing/keep.txt');
+check('pre-existing folder content is left intact', keep.status === 200 && keep.text.includes('must survive'), `status ${keep.status}`);
+
+// 7. Unticked Activate box: jQuery posts the text "false"; the plugin must stay inactive.
+r = await flow('e2e-unticked-1.0.0.zip', { activate: false });
+check('unticked install succeeds', r.result?.status === 'success', show(r));
+check('unticked install is not reported as activated', r.result?.activated !== true, show(r));
+row = await pluginRow('e2e-unticked');
+check('unticked plugin is installed and inactive', row?.active === false && row?.version === '1.0.0', JSON.stringify(row));
+
+// 8. Flat ZIP (no top-level folder): installs into <slug>/, activates, updates in place.
+r = await flow('e2e-flat-1.0.0.zip');
+check('flat ZIP installs', r.result?.status === 'success' && r.result?.action === 'install', show(r));
+check('flat ZIP activates', r.result?.activated === true, show(r));
+row = await pluginRow('e2e-flat');
+check('flat ZIP lands in e2e-flat/, active, v1.0.0', row?.active === true && row?.version === '1.0.0', JSON.stringify(row));
+r = await flow('e2e-flat-2.0.0.zip');
+check('flat ZIP re-upload is an in-place update', r.result?.status === 'success' && r.result?.action === 'update', show(r));
+row = await pluginRow('e2e-flat');
+check('flat ZIP updated to v2.0.0 and still active', row?.active === true && row?.version === '2.0.0', JSON.stringify(row));
+const rows = (await req('/wp-admin/plugins.php')).text.match(/data-plugin="e2e-flat[^/"]*\//g) || [];
+check('flat ZIP did not create a second copy', new Set(rows).size === 1, JSON.stringify(rows));
+
+if (failures.length) {
+  console.error(`\n${failures.length} check(s) failed:\n - ${failures.join('\n - ')}`);
+  process.exit(1);
+}
+console.log('\nAll E2E checks passed.');
