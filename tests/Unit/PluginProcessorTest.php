@@ -28,6 +28,13 @@ class TestablePluginProcessor extends BPIPluginProcessor {
     public array $upgraderResults = array();
 
     /**
+     * Optional callback run inside runUpgrader (simulates the upgrader touching disk).
+     *
+     * @var callable|null
+     */
+    public $onUpgrade = null;
+
+    /**
      * Default upgrader result when no per-slug result is set.
      *
      * @var true|\WP_Error
@@ -72,6 +79,10 @@ class TestablePluginProcessor extends BPIPluginProcessor {
             'plugin_file' => $plugin_file,
             'slug'        => $slug,
         );
+
+        if ( null !== $this->onUpgrade ) {
+            ( $this->onUpgrade )();
+        }
 
         if ( isset( $this->upgraderResults[ $slug ] ) ) {
             return $this->upgraderResults[ $slug ];
@@ -227,21 +238,20 @@ class PluginProcessorTest extends TestCase {
     }
 
     public function test_process_plugin_removes_partial_install_on_failed_new_install(): void {
-        // Create a partial install directory.
+        // The upgrader creates a partial directory and then fails.
         $plugin_dir = sys_get_temp_dir() . self::TEST_PLUGINS_DIR . '/partial';
-        if ( ! is_dir( $plugin_dir ) ) {
-            mkdir( $plugin_dir, 0755, true );
-        }
-        file_put_contents( $plugin_dir . '/partial.php', '<?php // partial' );
-
         $this->processor->upgraderResults['partial'] = new \WP_Error( 'install_failed', 'Install error' );
+        $this->processor->onUpgrade = static function () use ( $plugin_dir ): void {
+            mkdir( $plugin_dir, 0755, true );
+            file_put_contents( $plugin_dir . '/partial.php', '<?php // partial' );
+        };
 
         $plugin = $this->makePlugin( 'partial', 'install' );
 
         $results = $this->processor->processBatch( array( $plugin ) );
 
         $this->assertSame( 'failed', $results[0]['status'] );
-        // Partial install directory should be removed.
+        // Partial install directory created by this operation should be removed.
         $this->assertDirectoryDoesNotExist( $plugin_dir );
 
         // Cleanup parent.

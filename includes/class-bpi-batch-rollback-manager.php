@@ -550,6 +550,7 @@ class BPIBatchRollbackManager {
      * @return string Absolute path to the plugin directory.
      */
     protected function getPluginDir( string $slug ): string {
-        return WP_CONTENT_DIR . '/plugins/' . $slug;
+        $plugins_dir = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
+        return trailingslashit( $plugins_dir ) . basename( $slug );
     }
 }
