@@ -1,7 +1,7 @@
 <?php
 /**
  * Plugin Name:       Bulk Plugin Installer
- * Plugin URI:        https://github.com/lusky3/bulk-plugin-installer
+ * Plugin URI:        https://github.com/lusky3/bulk-plugin-installer-for-wordpress
  * Description:       Upload and install multiple WordPress plugin ZIP files in a single operation with preview, rollback, and profile support.
  * Version:           1.0.5
  * Requires at least: 5.8

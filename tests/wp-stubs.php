@@ -805,6 +805,50 @@ if ( ! function_exists( 'wp_unslash' ) ) {
     }
 }
 
+// ---- HTTP stubs ----
+
+if ( ! function_exists( 'wp_remote_get' ) ) {
+    /**
+     * Stub for wp_remote_get(). Records the request and returns a canned response.
+     *
+     * @param string $url  Request URL.
+     * @param array  $args Request arguments.
+     * @return array Canned response.
+     */
+    function wp_remote_get( string $url, array $args = array() ): array { // NOSONAR
+        global $bpi_test_http_requests;
+        $bpi_test_http_requests[] = array(
+            'url'  => $url,
+            'args' => $args,
+        );
+        return array( 'response' => array( 'code' => 404 ), 'body' => '' );
+    }
+}
+
+if ( ! function_exists( 'wp_remote_retrieve_response_code' ) ) {
+    /**
+     * Stub for wp_remote_retrieve_response_code().
+     *
+     * @param array $response HTTP response.
+     * @return int Status code.
+     */
+    function wp_remote_retrieve_response_code( $response ): int { // NOSONAR
+        return (int) ( $response['response']['code'] ?? 0 );
+    }
+}
+
+if ( ! function_exists( 'wp_remote_retrieve_body' ) ) {
+    /**
+     * Stub for wp_remote_retrieve_body().
+     *
+     * @param array $response HTTP response.
+     * @return string Body.
+     */
+    function wp_remote_retrieve_body( $response ): string { // NOSONAR
+        return (string) ( $response['body'] ?? '' );
+    }
+}
+
 // ---- Transient stubs ----
 
 // In-memory transient storage for testing.
