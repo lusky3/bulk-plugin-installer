@@ -328,6 +328,35 @@ class BPIQueueManager {
     }
 
     /**
+     * Remove the entry and ZIP of every plugin that was processed successfully.
+     *
+     * Failed plugins stay queued so the user can retry. Does nothing on a dry run.
+     *
+     * @since 1.2.0
+     *
+     * @param array $selected Sanitized selection that was processed.
+     * @param array $results  Per-plugin results of the batch.
+     * @param bool  $dry_run  Whether the batch was a dry run.
+     */
+    public function removeProcessed( array $selected, array $results, bool $dry_run ): void {
+        if ( $dry_run ) {
+            return;
+        }
+        $files = array();
+        foreach ( $selected as $plugin ) {
+            $files[ $plugin['slug'] ?? '' ] = (string) ( $plugin['file_path'] ?? '' );
+        }
+        foreach ( $results as $result ) {
+            $slug = (string) ( $result['slug'] ?? '' );
+            if ( 'success' !== ( $result['status'] ?? '' ) || '' === $slug ) {
+                continue;
+            }
+            $this->remove( $slug );
+            self::deleteQueuedZip( $files[ $slug ] ?? '' );
+        }
+    }
+
+    /**
      * Get all queued items for the current user.
      *
      * @since 1.0.0

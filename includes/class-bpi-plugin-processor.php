@@ -158,33 +158,6 @@ class BPIPluginProcessor {
     }
 
     /**
-     * Remove the queue entry and ZIP of every plugin that was processed successfully.
-     *
-     * Failed plugins stay queued so the user can retry. Never called for dry runs.
-     *
-     * @param array $selected Sanitized selection that was processed.
-     * @param array $results  Per-plugin results of the batch.
-     */
-    private function cleanupProcessedQueue( array $selected, array $results ): void {
-        $files = array();
-        foreach ( $selected as $plugin ) {
-            $files[ $plugin['slug'] ?? '' ] = (string) ( $plugin['file_path'] ?? '' );
-        }
-        $queue = $this->getQueueManager();
-        foreach ( $results as $result ) {
-            if ( 'success' !== ( $result['status'] ?? '' ) ) {
-                continue;
-            }
-            $slug = (string) ( $result['slug'] ?? '' );
-            if ( '' === $slug ) {
-                continue;
-            }
-            $queue->remove( $slug );
-            BPIQueueManager::deleteQueuedZip( $files[ $slug ] ?? '' );
-        }
-    }
-
-    /**
      * Process a batch of selected plugins.
      *
      * Generates a unique batch ID, iterates through plugins sequentially,
@@ -391,9 +364,7 @@ class BPIPluginProcessor {
         $summary = $this->getBatchSummary();
 
         // Successful plugins leave the queue and their ZIPs are deleted (never on a dry run).
-        if ( ! $dry_run ) {
-            $this->cleanupProcessedQueue( $selected, $results );
-        }
+        $this->getQueueManager()->removeProcessed( $selected, $results, $dry_run );
 
         // Record batch manifest for rollback (skip for dry runs).
         if ( ! $dry_run && null !== $this->batchRollbackManager ) {
