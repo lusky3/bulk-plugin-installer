@@ -138,6 +138,7 @@ jobs:
       contents: read
       actions: read
       security-events: write
+      id-token: write # Exchanged for a short-lived SonarQube Cloud token
 
     steps:
       - name: Checkout code
@@ -145,9 +146,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Fork pull requests get no OIDC token, so the scan is skipped for them.
+      - name: Authenticate to SonarQube Cloud (OIDC)
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        # The pinned commit SHA is mistaken for an API key.
+        # nosemgrep: generic.secrets.security.detected-sonarqube-docs-api-key.detected-sonarqube-docs-api-key
+        uses: SonarSource/sonarqube-auth-action@b372e2c2930aadfcc4f4399446da1e12772709ad # v1.2.0
+
       - name: SonarQube Scan
-        if: env.SONAR_TOKEN != '' && env.SONAR_HOST_URL != ''
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         uses: SonarSource/sonarqube-scan-action@v9
-        env:
-          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}

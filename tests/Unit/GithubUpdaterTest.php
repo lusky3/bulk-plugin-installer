@@ -459,13 +459,38 @@ class GithubUpdaterTest extends TestCase {
     }
 
     // ------------------------------------------------------------------
+    // Request URL
+    // ------------------------------------------------------------------
+
+    public function test_api_url_is_built_from_the_real_repository(): void {
+        $this->assertSame( 'lusky3/bulk-plugin-installer-for-wordpress', \BPIGithubUpdater::GITHUB_REPO );
+        $this->assertSame(
+            'https://api.github.com/repos/lusky3/bulk-plugin-installer-for-wordpress/releases/latest',
+            \BPIGithubUpdater::API_URL
+        );
+    }
+
+    public function test_updater_requests_the_latest_release_of_the_real_repository(): void {
+        global $bpi_test_http_requests;
+        $bpi_test_http_requests = array();
+
+        ( new \BPIGithubUpdater( 'bulk-plugin-installer/bulk-plugin-installer.php' ) )->getLatestRelease();
+
+        $this->assertCount( 1, $bpi_test_http_requests );
+        $this->assertSame(
+            'https://api.github.com/repos/lusky3/bulk-plugin-installer-for-wordpress/releases/latest',
+            $bpi_test_http_requests[0]['url']
+        );
+    }
+
+    // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------
 
     private function sampleRelease(): array {
         return array(
             'tag_name'     => 'v2.0.0',
-            'html_url'     => 'https://github.com/lusky3/bulk-plugin-installer/releases/tag/v2.0.0',
+            'html_url'     => 'https://github.com/lusky3/bulk-plugin-installer-for-wordpress/releases/tag/v2.0.0',
             'published_at' => '2026-04-01T12:00:00Z',
             'body'         => "## What's Changed\n- New feature\n- Bug fix",
             'zipball_url'  => 'https://github.com/zipball/v2.0.0',
