@@ -1023,6 +1023,19 @@ if ( ! function_exists( 'size_format' ) ) {
 }
 
 
+if ( ! function_exists( 'wp_delete_file' ) ) {
+    /**
+     * Stub for wp_delete_file().
+     *
+     * @param string $file Path to the file to delete.
+     */
+    function wp_delete_file( $file ): void { // NOSONAR
+        if ( is_string( $file ) && is_file( $file ) ) {
+            unlink( $file );
+        }
+    }
+}
+
 if ( ! function_exists( 'wp_upload_dir' ) ) {
     /**
      * Stub for wp_upload_dir().

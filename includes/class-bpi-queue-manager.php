@@ -156,7 +156,8 @@ class BPIQueueManager {
         if ( '' === $real ) {
             return false;
         }
-        return unlink( $real ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+        wp_delete_file( $real );
+        return ! file_exists( $real );
     }
 
     /**
@@ -173,7 +174,7 @@ class BPIQueueManager {
         foreach ( $queue as $item ) {
             $real = self::resolveQueuedZip( (string) ( $item['file_path'] ?? '' ) );
             if ( '' !== $real ) {
-                touch( $real );
+                touch( $real ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- No WP_Filesystem equivalent; refreshes the age of a file this plugin owns.
             }
         }
     }
