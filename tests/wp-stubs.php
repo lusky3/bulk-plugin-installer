@@ -1534,11 +1534,15 @@ if ( ! class_exists( 'WP_CLI' ) ) {
          * Log an error message.
          *
          * @param string $message Message to log.
-         * @param bool   $exit    Whether to exit (ignored in tests).
+         * @param bool   $exit    Whether to exit. Like WP-CLI, an exiting error ends the
+         *                        process with code 1, so a later halt() never runs.
          */
         public static function error( string $message, bool $exit = true ): void { // NOSONAR
-            global $bpi_test_cli_log;
-            $bpi_test_cli_log[] = array( 'type' => 'error', 'message' => $message );
+            global $bpi_test_cli_log, $bpi_test_cli_halt_code;
+            $bpi_test_cli_log[] = array( 'type' => 'error', 'message' => $message, 'exit' => $exit );
+            if ( $exit ) {
+                $bpi_test_cli_halt_code = 1;
+            }
         }
 
         /**
@@ -1557,7 +1561,11 @@ if ( ! class_exists( 'WP_CLI' ) ) {
          * @param int $code Exit code.
          */
         public static function halt( int $code ): void {
-            global $bpi_test_cli_halt_code;
+            global $bpi_test_cli_halt_code, $bpi_test_cli_log;
+            $last = end( $bpi_test_cli_log );
+            if ( is_array( $last ) && 'error' === $last['type'] && ! empty( $last['exit'] ) ) {
+                return; // The process already exited inside WP_CLI::error().
+            }
             $bpi_test_cli_halt_code = $code;
         }
     }

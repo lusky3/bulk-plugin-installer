@@ -267,4 +267,49 @@ class QueueLifecycleTest extends TestCase {
 
         $this->assertSame( 'success', $bpi_test_json_responses[0]['data']['results'][0]['status'] );
     }
+
+    public function test_adding_a_plugin_keeps_older_queued_zips_from_being_purged(): void {
+        $a = $this->makeZip( 'a-1.zip' );
+        $this->enqueue( 'a', $a );
+        touch( $a, time() - 2700 ); // Queued 45 minutes ago.
+
+        $b = $this->makeZip( 'b-1.zip' );
+        $this->enqueue( 'b', $b ); // Restarts the queue expiry and ages A with it.
+
+        // Not purged now, and still safe 16 minutes later (61 minutes after A was added).
+        $this->assertSame( 0, BPIQueueManager::purgeAbandonedZips() );
+        touch( $a, time() - 960 );
+        $this->assertSame( 0, BPIQueueManager::purgeAbandonedZips() );
+        $this->assertFileExists( $a );
+        $this->assertFileExists( $b );
+    }
+
+    public function test_removing_a_plugin_refreshes_the_remaining_zips(): void {
+        $a = $this->makeZip( 'a-1.zip' );
+        $b = $this->makeZip( 'b-1.zip' );
+        $this->enqueue( 'a', $a );
+        $this->enqueue( 'b', $b );
+        touch( $a, time() - 3000 );
+
+        $this->queue->remove( 'b' );
+
+        $this->assertGreaterThan( time() - 60, filemtime( $a ) );
+    }
+
+    public function test_cli_error_before_halt_does_not_exit_early(): void {
+        global $bpi_test_cli_log, $bpi_test_cli_halt_code;
+        $bpi_test_cli_log       = array();
+        $bpi_test_cli_halt_code = null;
+
+        // An exiting error ends the process with code 1; a following halt( 2 ) never runs.
+        \WP_CLI::error( 'boom' );
+        \WP_CLI::halt( 2 );
+        $this->assertSame( 1, $bpi_test_cli_halt_code );
+
+        $bpi_test_cli_log       = array();
+        $bpi_test_cli_halt_code = null;
+        \WP_CLI::error( 'boom', false );
+        \WP_CLI::halt( 2 );
+        $this->assertSame( 2, $bpi_test_cli_halt_code );
+    }
 }

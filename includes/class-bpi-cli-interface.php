@@ -157,7 +157,8 @@ class BPICLIInterface {
                     /* translators: %s: profile name */
                     __( "Profile '%s' cannot be installed yet: profiles do not store plugin ZIP files. Pass ZIP file paths instead, or use --dry-run to preview the profile.", 'bulk-plugin-installer' ),
                     $profile_name
-                )
+                ),
+                false
             );
             \WP_CLI::halt( 2 );
             return;
@@ -212,7 +213,7 @@ class BPICLIInterface {
             $message = empty( $args )
                 ? __( 'No plugin ZIP files specified.', 'bulk-plugin-installer' )
                 : __( 'No valid plugins to process.', 'bulk-plugin-installer' );
-            \WP_CLI::error( $message );
+            \WP_CLI::error( $message, false );
             \WP_CLI::halt( 2 );
             return null;
         }
@@ -388,7 +389,7 @@ class BPICLIInterface {
         }
 
         if ( empty( $plugins ) ) {
-            \WP_CLI::error( __( 'No valid plugin ZIP files found.', 'bulk-plugin-installer' ) );
+            \WP_CLI::error( __( 'No valid plugin ZIP files found.', 'bulk-plugin-installer' ), false );
             \WP_CLI::halt( 2 );
             return null;
         }
@@ -466,7 +467,8 @@ class BPICLIInterface {
                     /* translators: %s: profile name */
                     __( "Profile '%s' not found.", 'bulk-plugin-installer' ),
                     $profile_name
-                )
+                ),
+                false
             );
             \WP_CLI::halt( 2 );
             return null;
@@ -479,7 +481,8 @@ class BPICLIInterface {
                     /* translators: %s: profile name */
                     __( "Profile '%s' contains no plugins.", 'bulk-plugin-installer' ),
                     $profile_name
-                )
+                ),
+                false
             );
             \WP_CLI::halt( 2 );
             return null;

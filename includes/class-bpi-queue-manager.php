@@ -160,6 +160,25 @@ class BPIQueueManager {
     }
 
     /**
+     * Refresh the modification time of every ZIP still named by the queue.
+     *
+     * Each add or remove restarts the queue's expiry, so the ZIPs must age from
+     * the same moment, or purgeAbandonedZips() could delete a ZIP the queue still lists.
+     *
+     * @since 1.2.0
+     *
+     * @param array $queue Queue items that remain.
+     */
+    private static function touchQueuedZips( array $queue ): void {
+        foreach ( $queue as $item ) {
+            $real = self::resolveQueuedZip( (string) ( $item['file_path'] ?? '' ) );
+            if ( '' !== $real ) {
+                touch( $real );
+            }
+        }
+    }
+
+    /**
      * Delete ZIPs in `bpi-tmp` that are older than the queue lifetime.
      *
      * Queue entries expire after an hour, so older files are abandoned.
@@ -244,6 +263,7 @@ class BPIQueueManager {
 
         $result = set_transient( $this->getTransientKey(), $queue, self::TRANSIENT_EXPIRATION );
         if ( $result ) {
+            self::touchQueuedZips( $queue );
             foreach ( $replaced_files as $replaced_file ) {
                 self::deleteQueuedZip( $replaced_file );
             }
@@ -295,6 +315,7 @@ class BPIQueueManager {
             delete_transient( $this->getTransientKey() );
         } else {
             set_transient( $this->getTransientKey(), $queue, self::TRANSIENT_EXPIRATION );
+            self::touchQueuedZips( $queue );
         }
 
         foreach ( $removed_files as $removed_file ) {
