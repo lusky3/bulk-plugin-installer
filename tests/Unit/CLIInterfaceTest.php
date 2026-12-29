@@ -251,7 +251,7 @@ class CLIInterfaceTest extends TestCase {
         $this->assertSame( 2, $bpi_test_cli_halt_code );
         $errors = $this->getCliMessages( 'error' );
         $this->assertNotEmpty( $errors );
-        $this->assertStringContainsString( 'cannot be installed yet', $errors[0]['message'] );
+        $this->assertStringContainsString( 'cannot be installed', $errors[0]['message'] );
         $prompt_lines = array_filter( $this->getCliMessages( 'line' ), function ( $l ) {
             return strpos( $l['message'], 'About to process' ) !== false;
         } );

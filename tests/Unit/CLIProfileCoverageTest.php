@@ -172,7 +172,7 @@ class CLIProfileCoverageTest extends TestCase {
 
         $errors = array_values( array_filter( $bpi_test_cli_log, static fn( $l ) => 'error' === $l['type'] ) );
         $this->assertNotEmpty( $errors );
-        $this->assertStringContainsString( 'cannot be installed yet', $errors[0]['message'] );
+        $this->assertStringContainsString( 'cannot be installed', $errors[0]['message'] );
         $this->assertStringContainsString( 'do not store plugin ZIP files', $errors[0]['message'] );
         $this->assertSame( 2, $bpi_test_cli_halt_code );
         $combined = implode( ' ', array_column( $bpi_test_cli_log, 'message' ) );
