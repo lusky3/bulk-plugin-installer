@@ -140,7 +140,7 @@ class BPIQueueManager {
             return '';
         }
         $prefix = rtrim( $real_tmp, '/\\' ) . DIRECTORY_SEPARATOR;
-        return str_starts_with( $real_file, $prefix ) ? $real_file : '';
+        return 0 === strpos( $real_file, $prefix ) ? $real_file : '';
     }
 
     /**
