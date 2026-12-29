@@ -4,7 +4,7 @@ Tags: bulk, plugin, installer, upload, batch
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 8.3
-Stable tag: 1.0.5
+Stable tag: 1.0.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,16 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 
 == Changelog ==
 
+= 1.0.6 =
+* Fix: Installing and updating plugins from the browser works again (every attempt failed with "File path missing")
+* Fix: Updates install the ZIP you uploaded
+* Fix: Newly installed plugins can be activated, and unticking "Activate" is respected
+* Fix: Failed installs are no longer reported as successful
+* Fix: ZIPs without a top-level folder install into the right folder
+* Fix: Undoing a batch restores the previous version of updated plugins
+* Fix: The plugin can find its own updates on GitHub
+* Compatibility: Tested up to WordPress 7.2
+
 = 1.0.5 =
 * Accessibility: Upload file input no longer nested inside the drop zone button (fixes nested-interactive)
 * Accessibility: Settings number and text fields now have proper associated labels
@@ -129,6 +139,9 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 * Activity logging
 
 == Upgrade Notice ==
+
+= 1.0.6 =
+Fixes installing and updating plugins from the browser, which failed for every plugin in 1.0.5.
 
 = 1.0.5 =
 Accessibility fixes for the upload screen and settings page, plus dependency updates.
