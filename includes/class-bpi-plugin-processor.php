@@ -63,6 +63,13 @@ class BPIPluginProcessor {
     private ?BPIBatchRollbackManager $batchRollbackManager = null;
 
     /**
+     * Queue manager instance (optional, created on first use).
+     *
+     * @var BPIQueueManager|null
+     */
+    private ?BPIQueueManager $queueManager = null;
+
+    /**
      * Whether the running batch will be recorded as a rollback manifest.
      *
      * Only then is the backup of a successful update kept; otherwise nothing
@@ -125,6 +132,56 @@ class BPIPluginProcessor {
      */
     public function setBatchRollbackManager( BPIBatchRollbackManager $batchRollbackManager ): void {
         $this->batchRollbackManager = $batchRollbackManager;
+    }
+
+    /**
+     * Set the queue manager used to read and clear queue entries.
+     *
+     * @param BPIQueueManager $queueManager Queue manager instance.
+     *
+     * @since 1.2.0
+     */
+    public function setQueueManager( BPIQueueManager $queueManager ): void {
+        $this->queueManager = $queueManager;
+    }
+
+    /**
+     * Get the queue manager, creating one when none was injected.
+     *
+     * @return BPIQueueManager Queue manager.
+     */
+    private function getQueueManager(): BPIQueueManager {
+        if ( null === $this->queueManager ) {
+            $this->queueManager = new BPIQueueManager();
+        }
+        return $this->queueManager;
+    }
+
+    /**
+     * Remove the queue entry and ZIP of every plugin that was processed successfully.
+     *
+     * Failed plugins stay queued so the user can retry. Never called for dry runs.
+     *
+     * @param array $selected Sanitized selection that was processed.
+     * @param array $results  Per-plugin results of the batch.
+     */
+    private function cleanupProcessedQueue( array $selected, array $results ): void {
+        $files = array();
+        foreach ( $selected as $plugin ) {
+            $files[ $plugin['slug'] ?? '' ] = (string) ( $plugin['file_path'] ?? '' );
+        }
+        $queue = $this->getQueueManager();
+        foreach ( $results as $result ) {
+            if ( 'success' !== ( $result['status'] ?? '' ) ) {
+                continue;
+            }
+            $slug = (string) ( $result['slug'] ?? '' );
+            if ( '' === $slug ) {
+                continue;
+            }
+            $queue->remove( $slug );
+            BPIQueueManager::deleteQueuedZip( $files[ $slug ] ?? '' );
+        }
     }
 
     /**
@@ -332,6 +389,11 @@ class BPIPluginProcessor {
             $this->recordingBatch = false;
         }
         $summary = $this->getBatchSummary();
+
+        // Successful plugins leave the queue and their ZIPs are deleted (never on a dry run).
+        if ( ! $dry_run ) {
+            $this->cleanupProcessedQueue( $selected, $results );
+        }
 
         // Record batch manifest for rollback (skip for dry runs).
         if ( ! $dry_run && null !== $this->batchRollbackManager ) {
@@ -1104,7 +1166,13 @@ class BPIPluginProcessor {
         $upload_dir = wp_upload_dir();
         $bpi_tmp    = trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp/';
 
-        return array_map( function ( $p ) use ( $bpi_tmp ) {
+        // The browser does not send requires_php; take it from the server-side queue entry.
+        $requires_php = array();
+        foreach ( $this->getQueueManager()->getAll() as $queued ) {
+            $requires_php[ $queued['slug'] ?? '' ] = (string) ( $queued['requires_php'] ?? '' );
+        }
+
+        return array_map( function ( $p ) use ( $bpi_tmp, $requires_php ) {
             $p = is_array( $p ) ? $p : array();
             $sanitized = array(
                 'slug'              => sanitize_text_field( $p['slug'] ?? '' ),
@@ -1116,6 +1184,7 @@ class BPIPluginProcessor {
                 'activate'          => wp_validate_boolean( $p['activate'] ?? false ),
                 'network_activate'  => wp_validate_boolean( $p['network_activate'] ?? false ),
             );
+            $sanitized['requires_php'] = sanitize_text_field( $requires_php[ $sanitized['slug'] ] ?? '' );
             // Do not trust the client for the action: derive it from what is installed.
             if ( $this->isSafeSlug( $sanitized['slug'] ) && $this->isPluginInstalled( $sanitized['slug'] ) ) {
                 $sanitized['action'] = 'update';

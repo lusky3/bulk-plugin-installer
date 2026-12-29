@@ -556,7 +556,7 @@ class FinalCoverageTest extends TestCase {
             new BPIProfileManager()
         );
 
-        $cli->install( array(), array( 'profile' => 'update-profile', 'yes' => true ) );
+        $cli->install( array(), array( 'profile' => 'update-profile', 'dry-run' => true ) );
 
         $messages = array_column( $bpi_test_cli_log, 'message' );
         $combined = implode( ' ', $messages );

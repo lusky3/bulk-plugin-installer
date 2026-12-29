@@ -148,6 +148,21 @@ class BPICLIInterface {
             return;
         }
 
+        // A profile stores slug, name and version only, never a ZIP, so there is
+        // nothing to install from. Say so instead of failing every plugin later.
+        // Where the ZIP should come from (e.g. wordpress.org) is a product decision.
+        if ( '' !== $profile_name && ! $dry_run ) {
+            \WP_CLI::error(
+                sprintf(
+                    /* translators: %s: profile name */
+                    __( "Profile '%s' cannot be installed yet: profiles do not store plugin ZIP files. Pass ZIP file paths instead, or use --dry-run to preview the profile.", 'bulk-plugin-installer' ),
+                    $profile_name
+                )
+            );
+            \WP_CLI::halt( 2 );
+            return;
+        }
+
         // Run compatibility checks.
         $plugins = $this->checker->checkAll( $plugins );
 

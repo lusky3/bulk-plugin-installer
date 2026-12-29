@@ -83,6 +83,107 @@ class BPIQueueManager {
     }
 
     /**
+     * Get the absolute path of the private queue folder (`uploads/bpi-tmp/`).
+     *
+     * @since 1.2.0
+     *
+     * @return string Folder path with a trailing slash.
+     */
+    public static function getTempDir(): string {
+        $upload_dir = wp_upload_dir();
+        return trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp/';
+    }
+
+    /**
+     * Create the queue folder if needed and make sure it is not web-readable.
+     *
+     * Writes an `index.php`, an Apache `.htaccess` deny rule and an IIS
+     * `web.config` deny rule, each only when missing.
+     *
+     * @since 1.2.0
+     *
+     * @return string Folder path with a trailing slash.
+     */
+    public static function ensureProtectedTempDir(): string {
+        $dir = self::getTempDir();
+        wp_mkdir_p( $dir );
+
+        $guards = array(
+            'index.php'  => "<?php\n// Silence is golden.\n",
+            '.htaccess'  => "# Queued plugin ZIPs are private.\n<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tOrder deny,allow\n\tDeny from all\n</IfModule>\n",
+            'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n",
+        );
+        foreach ( $guards as $name => $contents ) {
+            if ( ! file_exists( $dir . $name ) ) {
+                file_put_contents( $dir . $name, $contents ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+            }
+        }
+
+        return $dir;
+    }
+
+    /**
+     * Resolve a path to a ZIP that lives directly inside the queue folder.
+     *
+     * @since 1.2.0
+     *
+     * @param string $file_path Path to check.
+     * @return string Real path, or empty string when missing or outside `bpi-tmp`.
+     */
+    public static function resolveQueuedZip( string $file_path ): string {
+        if ( '' === $file_path ) {
+            return '';
+        }
+        $real_file = realpath( $file_path );
+        $real_tmp  = realpath( self::getTempDir() );
+        if ( false === $real_file || false === $real_tmp || ! is_file( $real_file ) ) {
+            return '';
+        }
+        $prefix = rtrim( $real_tmp, '/\\' ) . DIRECTORY_SEPARATOR;
+        return str_starts_with( $real_file, $prefix ) ? $real_file : '';
+    }
+
+    /**
+     * Delete a queued ZIP, but only when it resolves inside `bpi-tmp`.
+     *
+     * @since 1.2.0
+     *
+     * @param string $file_path Path to the ZIP.
+     * @return bool True if a file was deleted.
+     */
+    public static function deleteQueuedZip( string $file_path ): bool {
+        $real = self::resolveQueuedZip( $file_path );
+        if ( '' === $real ) {
+            return false;
+        }
+        return unlink( $real ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink
+    }
+
+    /**
+     * Delete ZIPs in `bpi-tmp` that are older than the queue lifetime.
+     *
+     * Queue entries expire after an hour, so older files are abandoned.
+     *
+     * @since 1.2.0
+     *
+     * @return int Number of files deleted.
+     */
+    public static function purgeAbandonedZips(): int {
+        $dir = self::getTempDir();
+        if ( ! is_dir( $dir ) ) {
+            return 0;
+        }
+        $deleted = 0;
+        $cutoff  = time() - self::TRANSIENT_EXPIRATION;
+        foreach ( (array) glob( $dir . '*.zip' ) as $file ) {
+            if ( is_file( $file ) && filemtime( $file ) < $cutoff && self::deleteQueuedZip( $file ) ) {
+                ++$deleted;
+            }
+        }
+        return $deleted;
+    }
+
+    /**
      * Add a validated plugin file to the queue.
      *
      * If a plugin with the same slug already exists in the queue,
@@ -126,7 +227,13 @@ class BPIQueueManager {
             'added_at'           => gmdate( 'c' ),
         );
 
-        // Deduplicate: remove existing entry with the same slug.
+        // Deduplicate: remove existing entry with the same slug and remember its ZIP.
+        $replaced_files = array();
+        foreach ( $queue as $existing ) {
+            if ( $existing['slug'] === $slug && ( $existing['file_path'] ?? '' ) !== $file_path ) {
+                $replaced_files[] = (string) ( $existing['file_path'] ?? '' );
+            }
+        }
         $queue = array_filter( $queue, function ( $existing ) use ( $slug ) {
             return $existing['slug'] !== $slug;
         } );
@@ -136,6 +243,11 @@ class BPIQueueManager {
         $queue[] = $item;
 
         $result = set_transient( $this->getTransientKey(), $queue, self::TRANSIENT_EXPIRATION );
+        if ( $result ) {
+            foreach ( $replaced_files as $replaced_file ) {
+                self::deleteQueuedZip( $replaced_file );
+            }
+        }
         $this->cache = null;
         $this->releaseLock();
 
@@ -144,6 +256,8 @@ class BPIQueueManager {
 
     /**
      * Remove a plugin from the queue by slug.
+     *
+     * The entry's ZIP is deleted too, when it lives inside `bpi-tmp`.
      *
      * @since 1.0.0
      *
@@ -158,6 +272,13 @@ class BPIQueueManager {
         $this->cache = null;
         $queue    = $this->getAll();
         $original = count( $queue );
+
+        $removed_files = array();
+        foreach ( $queue as $item ) {
+            if ( $item['slug'] === $slug ) {
+                $removed_files[] = (string) ( $item['file_path'] ?? '' );
+            }
+        }
 
         $queue = array_filter( $queue, function ( $item ) use ( $slug ) {
             return $item['slug'] !== $slug;
@@ -174,6 +295,10 @@ class BPIQueueManager {
             delete_transient( $this->getTransientKey() );
         } else {
             set_transient( $this->getTransientKey(), $queue, self::TRANSIENT_EXPIRATION );
+        }
+
+        foreach ( $removed_files as $removed_file ) {
+            self::deleteQueuedZip( $removed_file );
         }
 
         $this->cache = null;
@@ -205,6 +330,9 @@ class BPIQueueManager {
      * @since 1.0.0
      */
     public function clear(): void {
+        foreach ( $this->getAll() as $item ) {
+            self::deleteQueuedZip( (string) ( $item['file_path'] ?? '' ) );
+        }
         delete_transient( $this->getTransientKey() );
         $this->cache = null;
     }
