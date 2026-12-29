@@ -147,8 +147,8 @@ jobs:
           REQUIRES_PHP=$(grep -i "^Requires PHP:" readme.txt | head -1 | sed 's/.*:\s*//')
 
           # Build test matrix from CI workflow files
-          PHP_VERSIONS=$(grep -A5 'php-version:' .github/workflows/test.yml | grep -oP "'[0-9.]+'"|tr -d "'" | sort -uV | paste -sd, -)
-          WP_VERSIONS=$(grep -A5 'wp-version:' .github/workflows/test.yml | grep -oP "'[0-9.]+'"|tr -d "'" | sort -uV | paste -sd, -)
+          PHP_VERSIONS=$(grep -m1 -E '^ +php-version: \[' .github/workflows/test.yml | grep -oP "'[0-9.]+'"|tr -d "'" | sort -uV | paste -sd, -)
+          WP_VERSIONS=$(grep -m1 -E '^ +wp-version: \[' .github/workflows/test.yml | grep -oP "'[0-9.]+'"|tr -d "'" | sort -uV | paste -sd, -)
 
           # Write to file for the release body
           {
@@ -173,8 +173,6 @@ jobs:
               done
               echo "${ROW} |"
             done
-            echo ""
-            echo "> PHP 8.5 is tested as experimental (pre-release)."
             echo ""
             echo "Tested up to: ${TESTED_UP_TO}"
             echo "Requires at least: ${REQUIRES_WP}"
