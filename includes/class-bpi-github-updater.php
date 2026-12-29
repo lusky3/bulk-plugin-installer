@@ -29,14 +29,14 @@ class BPIGithubUpdater {
      *
      * @var string
      */
-    const GITHUB_REPO = 'lusky3/bulk-plugin-installer';
+    const GITHUB_REPO = 'lusky3/bulk-plugin-installer-for-wordpress';
 
     /**
      * GitHub API URL for latest release.
      *
      * @var string
      */
-    const API_URL = 'https://api.github.com/repos/lusky3/bulk-plugin-installer/releases/latest';
+    const API_URL = 'https://api.github.com/repos/' . self::GITHUB_REPO . '/releases/latest';
 
     /**
      * Transient key for caching the GitHub release response.
