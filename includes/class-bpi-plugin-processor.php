@@ -22,6 +22,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * cleanup for failed new installs, and per-plugin activation control.
  *
  * @since 1.0.0
+ *
+ * @SuppressWarnings("PHPMD.ExcessiveClassLength")
  */
 class BPIPluginProcessor {
 
@@ -59,6 +61,16 @@ class BPIPluginProcessor {
      * @var BPIBatchRollbackManager|null
      */
     private ?BPIBatchRollbackManager $batchRollbackManager = null;
+
+    /**
+     * Whether the running batch will be recorded as a rollback manifest.
+     *
+     * Only then is the backup of a successful update kept; otherwise nothing
+     * could ever restore or clean it up.
+     *
+     * @var bool
+     */
+    private bool $recordingBatch = false;
 
     /**
      * Results from the current batch.
@@ -170,6 +182,18 @@ class BPIPluginProcessor {
                 'action'      => $action,
                 'status'      => 'failed',
                 'messages'    => array( __( 'Plugin slug is missing.', 'bulk-plugin-installer' ) ),
+                'activated'   => false,
+                'rolled_back' => false,
+            );
+        }
+
+        if ( ! $this->isSafeSlug( $slug ) ) {
+            return array(
+                'slug'        => $slug,
+                'plugin_name' => $plugin_name,
+                'action'      => $action,
+                'status'      => 'failed',
+                'messages'    => array( sprintf( __( 'Invalid plugin slug "%s".', 'bulk-plugin-installer' ), $slug ) ),
                 'activated'   => false,
                 'rolled_back' => false,
             );
@@ -288,7 +312,7 @@ class BPIPluginProcessor {
         }
 
         $selected = isset( $_POST['selected_plugins'] ) ? wp_unslash( $_POST['selected_plugins'] ) : array();
-        $dry_run  = ! empty( $_POST['dry_run'] );
+        $dry_run  = isset( $_POST['dry_run'] ) && wp_validate_boolean( wp_unslash( $_POST['dry_run'] ) );
 
         if ( ! is_array( $selected ) || empty( $selected ) ) {
             wp_send_json_error(
@@ -301,7 +325,12 @@ class BPIPluginProcessor {
         // Sanitize and validate each plugin entry.
         $selected = $this->sanitizeSelectedPlugins( $selected );
 
-        $results = $this->processBatch( $selected, $dry_run );
+        $this->recordingBatch = ! $dry_run && null !== $this->batchRollbackManager;
+        try {
+            $results = $this->processBatch( $selected, $dry_run );
+        } finally {
+            $this->recordingBatch = false;
+        }
         $summary = $this->getBatchSummary();
 
         // Record batch manifest for rollback (skip for dry runs).
@@ -337,7 +366,13 @@ class BPIPluginProcessor {
 
         wp_send_json_success(
             array(
-                'results'  => $results,
+                'results'  => array_map(
+                    static function ( $r ) {
+                        unset( $r['backup_path'] );
+                        return $r;
+                    },
+                    $results
+                ),
                 'summary'  => $summary,
                 'batch_id' => $this->batchId,
             )
@@ -406,33 +441,339 @@ class BPIPluginProcessor {
     /**
      * Run the Plugin_Upgrader for install or update.
      *
+     * Both actions go through Plugin_Upgrader::install(). For updates the
+     * `overwrite_package` argument makes core replace the existing folder with
+     * the uploaded ZIP. Plugin_Upgrader::upgrade() is deliberately not used: it
+     * ignores a `package` argument and installs whatever wordpress.org offers.
+     *
+     * Core install() returns true on success and null (or false) on failure,
+     * with the real reason held by the skin, so only an exact true is success.
+     *
      * @param string $action      'install' or 'update'.
      * @param string $file_path   Path to the ZIP file.
-     * @param string $plugin_file Plugin file path for updates.
+     * @param string $plugin_file Plugin file path used to determine the target slug.
      * @return true|\WP_Error True on success, WP_Error on failure.
      */
     protected function runUpgrader( string $action, string $file_path, string $plugin_file ): true|\WP_Error {
-        $skin     = new \WP_Ajax_Upgrader_Skin();
-        $upgrader = new \Plugin_Upgrader( $skin );
+        $this->loadUpgraderDependencies();
 
-        if ( 'update' === $action ) {
-            $result = $upgrader->upgrade( $plugin_file, array( 'package' => $file_path ) );
-        } else {
-            $result = $upgrader->install( $file_path );
+        $skin          = new \WP_Ajax_Upgrader_Skin();
+        $upgrader      = new \Plugin_Upgrader( $skin );
+        $expected_slug = $this->extractSlugFromPluginFile( $plugin_file );
+        $source_filter = null;
+
+        if ( '' !== $expected_slug ) {
+            $source_filter = function ( $source, $remote_source, $hook_upgrader ) use ( $upgrader, $expected_slug ) {
+                if ( $hook_upgrader !== $upgrader ) {
+                    return $source;
+                }
+                return $this->normalizeUpgraderSource( $source, (string) $remote_source, $expected_slug );
+            };
+            add_filter( 'upgrader_source_selection', $source_filter, 20, 3 );
+        }
+
+        try {
+            $result = $upgrader->install(
+                $file_path,
+                array( 'overwrite_package' => 'update' === $action )
+            );
+        } finally {
+            if ( null !== $source_filter ) {
+                remove_filter( 'upgrader_source_selection', $source_filter, 20 );
+            }
+        }
+
+        if ( true === $result ) {
+            return true;
         }
 
         if ( is_wp_error( $result ) ) {
             return $result;
         }
 
-        if ( true !== $result && null !== $result ) {
+        $skin_errors = $skin->get_errors();
+        if ( array() !== $skin_errors->get_error_messages() ) {
+            return $skin_errors;
+        }
+
+        return new \WP_Error(
+            'install_failed',
+            __( 'Plugin installation returned an unexpected result.', 'bulk-plugin-installer' )
+        );
+    }
+
+    /**
+     * Extract a validated plugin slug from a plugin file path.
+     *
+     * @param string $plugin_file Plugin file relative to WP_PLUGIN_DIR (e.g. `slug/main.php`).
+     * @return string Validated slug, or empty string if none can be derived.
+     */
+    protected function extractSlugFromPluginFile( string $plugin_file ): string {
+        $slash_pos = strpos( $plugin_file, '/' );
+        if ( false === $slash_pos ) {
+            return '';
+        }
+
+        $candidate = substr( $plugin_file, 0, $slash_pos );
+        return $this->isSafeSlug( $candidate ) ? $candidate : '';
+    }
+
+    /**
+     * Ensure the extracted package directory matches the expected plugin slug.
+     *
+     * Flat ZIP archives (with plugin files at the root and no top-level folder)
+     * unpack directly into a temporary working directory named after the ZIP
+     * file. Moving their contents into a subdirectory named after the slug makes
+     * WordPress install into the expected plugin folder so activation and later
+     * updates work consistently.
+     *
+     * @param string|\WP_Error $source        Extracted source directory or error.
+     * @param string           $remote_source Working extraction root directory.
+     * @param string           $expected_slug Validated plugin slug.
+     * @return string|\WP_Error Normalized source path with trailing slash, or WP_Error.
+     */
+    protected function normalizeUpgraderSource( string|\WP_Error $source, string $remote_source, string $expected_slug ): string|\WP_Error {
+        if ( is_wp_error( $source ) || '' === $source ) {
+            return $source;
+        }
+
+        $normalized_source = untrailingslashit( $source );
+        if ( basename( $normalized_source ) === $expected_slug ) {
+            return $source;
+        }
+
+        /**
+         * WordPress filesystem instance initialized by WP_Upgrader.
+         *
+         * @var \WP_Filesystem_Base|null $wp_filesystem
+         */
+        global $wp_filesystem;
+        if ( null === $wp_filesystem ) {
             return new \WP_Error(
-                'install_failed',
-                __( 'Plugin installation returned an unexpected result.', 'bulk-plugin-installer' )
+                'filesystem_unavailable',
+                __( 'WordPress filesystem is unavailable to normalize the plugin directory.', 'bulk-plugin-installer' )
             );
         }
 
-        return true;
+        $remote_root = trailingslashit( untrailingslashit( $remote_source ) );
+        $target_dir  = $remote_root . $expected_slug;
+
+        if ( $normalized_source === untrailingslashit( $remote_source ) ) {
+            return $this->wrapFlatPackageSource( $wp_filesystem, $source, $remote_root, $target_dir );
+        }
+
+        if ( ! $wp_filesystem->move( $normalized_source, $target_dir ) ) {
+            return new \WP_Error(
+                'source_rename_failed',
+                __( 'Could not rename the extracted plugin directory.', 'bulk-plugin-installer' )
+            );
+        }
+
+        return trailingslashit( $target_dir );
+    }
+
+    /**
+     * Move files unpacked at the root of a flat ZIP into a slug-named directory.
+     *
+     * Uses a temporary staging subdirectory inside `$remote_root` so even a flat
+     * ZIP containing a subfolder matching the slug can be wrapped cleanly.
+     *
+     * @param \WP_Filesystem_Base $wp_filesystem Filesystem abstraction.
+     * @param string              $source        Extracted flat package directory.
+     * @param string              $remote_root   Extraction root with trailing slash.
+     * @param string              $target_dir    Desired destination directory path.
+     * @return string|\WP_Error Target directory with trailing slash, or WP_Error.
+     */
+    private function wrapFlatPackageSource( $wp_filesystem, string $source, string $remote_root, string $target_dir ): string|\WP_Error {
+        $dirlist = $wp_filesystem->dirlist( $source );
+        if ( ! is_array( $dirlist ) || array() === $dirlist ) {
+            return new \WP_Error(
+                'empty_package',
+                __( 'The extracted plugin package is empty.', 'bulk-plugin-installer' )
+            );
+        }
+
+        $staging_dir = $remote_root . '.bpi-stage-' . wp_generate_password( 8, false );
+        if ( ! $wp_filesystem->mkdir( $staging_dir ) ) {
+            return new \WP_Error(
+                'source_rename_failed',
+                __( 'Could not prepare the plugin directory for installation.', 'bulk-plugin-installer' )
+            );
+        }
+
+        $source_root  = trailingslashit( $source );
+        $staging_root = trailingslashit( $staging_dir );
+        foreach ( array_keys( $dirlist ) as $entry ) {
+            if ( ! $wp_filesystem->move( $source_root . $entry, $staging_root . $entry, true ) ) {
+                $wp_filesystem->delete( $staging_dir, true );
+                return new \WP_Error(
+                    'source_rename_failed',
+                    __( 'Could not prepare the plugin directory for installation.', 'bulk-plugin-installer' )
+                );
+            }
+        }
+
+        if ( ! $wp_filesystem->move( $staging_dir, $target_dir ) ) {
+            $wp_filesystem->delete( $staging_dir, true );
+            return new \WP_Error(
+                'source_rename_failed',
+                __( 'Could not rename the extracted plugin directory.', 'bulk-plugin-installer' )
+            );
+        }
+
+        return trailingslashit( $target_dir );
+    }
+
+    /**
+     * Load the WordPress plugin API file when get_plugins() is not yet available.
+     */
+    protected function loadPluginApi(): void {
+        if ( ! function_exists( 'get_plugins' ) && file_exists( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+    }
+
+    /**
+     * Load the WordPress admin classes and functions the upgrader needs.
+     *
+     * Neither admin-ajax.php nor WP-CLI loads class-wp-upgrader.php, so it has
+     * to be required on demand. Skipped when the classes already exist.
+     */
+    protected function loadUpgraderDependencies(): void {
+        $this->loadPluginApi();
+        if ( ! function_exists( 'request_filesystem_credentials' ) && file_exists( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/file.php';
+        }
+        if ( ! class_exists( 'Plugin_Upgrader', false ) && file_exists( ABSPATH . 'wp-admin/includes/class-wp-upgrader.php' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php';
+        }
+    }
+
+    /**
+     * Resolve the real main plugin file of an installed plugin directory.
+     *
+     * Keeps a known plugin file when it is still present in the installed folder,
+     * otherwise picks `slug.php` if present or the first discovered plugin header.
+     *
+     * @param string $slug     Plugin directory name.
+     * @param string $fallback Known plugin file or fallback when nothing can be resolved.
+     * @return string Plugin file relative to the plugins directory.
+     */
+    protected function resolveInstalledPluginFile( string $slug, string $fallback = '' ): string {
+        if ( function_exists( 'wp_clean_plugins_cache' ) ) {
+            wp_clean_plugins_cache( false );
+        }
+
+        $found = $this->listFolderPluginFiles( $slug );
+        if ( array() === $found ) {
+            return '' !== $fallback ? $fallback : $slug . '/' . $slug . '.php';
+        }
+
+        return $this->selectPluginFileFromList( $slug, $found, $fallback );
+    }
+
+    /**
+     * Pick the main plugin file from a non-empty list of discovered plugin files.
+     *
+     * @param string   $slug     Plugin directory name.
+     * @param string[] $found    Filenames relative to the plugin directory.
+     * @param string   $fallback Known plugin file (relative to WP_PLUGIN_DIR).
+     * @return string Selected plugin file relative to WP_PLUGIN_DIR.
+     */
+    private function selectPluginFileFromList( string $slug, array $found, string $fallback ): string {
+        $prefix = $slug . '/';
+        if ( '' !== $fallback && str_starts_with( $fallback, $prefix ) ) {
+            $known = substr( $fallback, strlen( $prefix ) );
+            if ( in_array( $known, $found, true ) ) {
+                return $fallback;
+            }
+        }
+
+        $preferred = $slug . '.php';
+        $file      = in_array( $preferred, $found, true ) ? $preferred : $found[0];
+
+        return $prefix . $file;
+    }
+
+    /**
+     * Plugin files directly in the slug folder that are currently active.
+     *
+     * @param string $slug Plugin slug.
+     * @return string[] Filenames relative to the plugin folder.
+     */
+    private function activeFolderPluginFiles( string $slug ): array {
+        $active = array();
+        foreach ( $this->listFolderPluginFiles( $slug ) as $file ) {
+            if ( $this->isPluginActive( $slug . '/' . $file ) ) {
+                $active[] = $file;
+            }
+        }
+        return $active;
+    }
+
+    /**
+     * Check whether a plugin directory exists on disk.
+     *
+     * @param string $slug Plugin slug.
+     * @return bool True when the directory exists.
+     */
+    protected function pluginDirExists( string $slug ): bool {
+        return is_dir( $this->getPluginDir( $slug ) );
+    }
+
+    /**
+     * Check whether a slug is currently installed as a WordPress plugin.
+     *
+     * A folder without a plugin header is not a plugin, so it is not
+     * treated as an update target.
+     *
+     * @param string $slug Plugin slug.
+     * @return bool True when WordPress lists a plugin in that folder.
+     */
+    protected function isPluginInstalled( string $slug ): bool {
+        $this->loadPluginApi();
+        if ( function_exists( 'wp_clean_plugins_cache' ) ) {
+            wp_clean_plugins_cache( false );
+        }
+        return array() !== $this->listFolderPluginFiles( $slug );
+    }
+
+    /**
+     * List plugin files that sit directly in a plugin folder.
+     *
+     * Core `get_plugins()` also scans one subfolder level, but WordPress only
+     * treats `<slug>/*.php` as that folder's plugins, so nested files are ignored.
+     *
+     * @param string $slug Plugin slug.
+     * @return string[] Filenames relative to the plugin folder.
+     */
+    private function listFolderPluginFiles( string $slug ): array {
+        if ( ! function_exists( 'get_plugins' ) ) {
+            return array();
+        }
+        $files = array();
+        foreach ( array_keys( get_plugins( '/' . $slug ) ) as $file ) {
+            if ( ! str_contains( (string) $file, '/' ) ) {
+                $files[] = (string) $file;
+            }
+        }
+        return $files;
+    }
+
+    /**
+     * Whether a slug is a single, safe directory name.
+     *
+     * Slugs are used to build paths that may be deleted, so anything that is
+     * not one plain path segment is rejected.
+     *
+     * @param string $slug Plugin slug.
+     * @return bool True if safe.
+     */
+    protected function isSafeSlug( string $slug ): bool {
+        if ( '' === $slug || '.' === $slug || '..' === $slug ) {
+            return false;
+        }
+        return 1 === preg_match( '/^[A-Za-z0-9._-]+$/', $slug );
     }
 
     /**
@@ -442,7 +783,8 @@ class BPIPluginProcessor {
      * @return string Absolute path to the plugin directory.
      */
     protected function getPluginDir( string $slug ): string {
-        return WP_CONTENT_DIR . '/plugins/' . $slug;
+        $plugins_dir = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
+        return trailingslashit( $plugins_dir ) . basename( $slug );
     }
 
     /**
@@ -484,7 +826,7 @@ class BPIPluginProcessor {
     private function shouldActivate( array $plugin_data ): bool {
         // Per-plugin toggle takes precedence if set.
         if ( isset( $plugin_data['activate'] ) ) {
-            return (bool) $plugin_data['activate'];
+            return wp_validate_boolean( $plugin_data['activate'] );
         }
 
         // Fall back to global setting.
@@ -500,14 +842,20 @@ class BPIPluginProcessor {
      * @return array Populated result array.
      */
     private function executePluginOperation( array $plugin_data, array $result, array $log_ctx ): array {
-        $action      = $plugin_data['action'] ?? 'install';
-        $slug        = $plugin_data['slug'] ?? '';
-        $plugin_name = $plugin_data['plugin_name'] ?? $slug;
-        $file_path   = $plugin_data['file_path'] ?? '';
-        $plugin_file = $plugin_data['plugin_file'] ?? $slug . '/' . $slug . '.php';
+        $action            = $plugin_data['action'] ?? 'install';
+        $slug              = $plugin_data['slug'] ?? '';
+        $plugin_name       = $plugin_data['plugin_name'] ?? $slug;
+        $file_path         = $plugin_data['file_path'] ?? '';
+        $known_plugin_file = ! empty( $plugin_data['plugin_file'] ) && str_starts_with( $plugin_data['plugin_file'], $slug . '/' )
+            ? $plugin_data['plugin_file']
+            : '';
+        $plugin_file       = '' !== $known_plugin_file ? $known_plugin_file : $slug . '/' . $slug . '.php';
 
         $result['status'] = 'installing';
         $backup_path      = '';
+
+        // Never delete a folder that existed before this operation started.
+        $dir_existed_before = $this->pluginDirExists( $slug );
 
         // For updates: create a backup before proceeding.
         if ( 'update' === $action ) {
@@ -525,16 +873,24 @@ class BPIPluginProcessor {
             }
         }
 
+        $previously_active = 'update' === $action ? $this->activeFolderPluginFiles( $slug ) : array();
+
         // Perform the install or update.
         $install_result = $this->runUpgrader( $action, $file_path, $plugin_file );
 
         if ( is_wp_error( $install_result ) || true !== $install_result ) {
-            return $this->handleInstallFailure( $install_result, $result, $backup_path, $log_ctx );
+            return $this->handleInstallFailure( $install_result, $result, $backup_path, $log_ctx, $dir_existed_before );
         }
 
-        // Success — clean up backup if it was an update.
+        // Success: keep the backup of an update so a batch rollback can restore it.
+        // It is removed when the rollback completes or the manifest expires. Without
+        // a batch manifest nothing could ever use it, so clean it up right away.
         if ( 'update' === $action && '' !== $backup_path ) {
-            $this->rollback->cleanupBackup( $backup_path );
+            if ( $this->recordingBatch ) {
+                $result['backup_path'] = $backup_path;
+            } else {
+                $this->rollback->cleanupBackup( $backup_path );
+            }
         }
 
         $result['status']     = 'success';
@@ -544,7 +900,9 @@ class BPIPluginProcessor {
             $plugin_name
         );
 
-        $this->handleActivation( $plugin_data, $plugin_file, $result );
+        $plugin_file = $this->resolveInstalledPluginFile( $slug, $known_plugin_file );
+
+        $this->handleActivation( $plugin_data, $plugin_file, $result, $previously_active );
 
         $this->logOperation( $log_ctx + array( 'status' => 'success', 'messages' => $result['messages'] ) );
         return $result;
@@ -611,9 +969,10 @@ class BPIPluginProcessor {
      * @param array  $result         Result array to populate.
      * @param string $backup_path    Backup path for rollback (empty for installs).
      * @param array  $log_ctx        Logging context.
+     * @param bool   $dir_existed    Whether the plugin folder existed before the operation.
      * @return array Populated result array.
      */
-    private function handleInstallFailure( mixed $install_result, array $result, string $backup_path, array $log_ctx ): array {
+    private function handleInstallFailure( mixed $install_result, array $result, string $backup_path, array $log_ctx, bool $dir_existed = false ): array {
         $error_message = is_wp_error( $install_result )
             ? $install_result->get_error_message()
             : __( 'Plugin installation returned an unexpected result.', 'bulk-plugin-installer' );
@@ -633,7 +992,9 @@ class BPIPluginProcessor {
         if ( '' !== $backup_path ) {
             $restore_result = $this->rollback->restoreBackup( $backup_path, $plugin_dir );
             $result['rolled_back'] = ! is_wp_error( $restore_result );
-        } else {
+        } elseif ( ! $dir_existed && ! $this->isFolderExistsError( $install_result ) ) {
+            // Only remove what this operation created. A folder that was
+            // already there (including one created concurrently) must stay intact.
             $this->rollback->removePartialInstall( $plugin_dir );
         }
 
@@ -642,13 +1003,27 @@ class BPIPluginProcessor {
     }
 
     /**
+     * Check whether an installation failure indicates the destination already existed.
+     *
+     * @param mixed $install_result Failed result returned by runUpgrader.
+     * @return bool True if the error contains the core `folder_exists` code.
+     */
+    private function isFolderExistsError( mixed $install_result ): bool {
+        if ( ! is_wp_error( $install_result ) ) {
+            return false;
+        }
+        return in_array( 'folder_exists', $install_result->get_error_codes(), true );
+    }
+
+    /**
      * Handle plugin activation after successful install/update.
      *
-     * @param array  $plugin_data Plugin data array.
-     * @param string $plugin_file Plugin file path.
-     * @param array  &$result     Result array (modified by reference).
+     * @param array    $plugin_data       Plugin data array.
+     * @param string   $plugin_file       Plugin file path.
+     * @param array    &$result           Result array (modified by reference).
+     * @param string[] $previously_active Files in the folder that were active before an update.
      */
-    private function handleActivation( array $plugin_data, string $plugin_file, array &$result ): void {
+    private function handleActivation( array $plugin_data, string $plugin_file, array &$result, array $previously_active = array() ): void {
         // For updates: if the plugin is already active, report it as activated
         // without calling wpActivatePlugin again.
         $action = $plugin_data['action'] ?? 'install';
@@ -657,11 +1032,17 @@ class BPIPluginProcessor {
             return;
         }
 
+        // An update never activates a different plugin in a folder that already had an
+        // active one, unless every previously active file is gone (renamed main file).
+        if ( 'update' === $action && array() !== array_intersect( $previously_active, $this->listFolderPluginFiles( (string) dirname( $plugin_file ) ) ) ) {
+            return;
+        }
+
         if ( ! $this->shouldActivate( $plugin_data ) ) {
             return;
         }
 
-        $network_wide = ! empty( $plugin_data['network_activate'] );
+        $network_wide = wp_validate_boolean( $plugin_data['network_activate'] ?? false );
         $activate_result = $this->wpActivatePlugin( $plugin_file, $network_wide );
 
         if ( is_wp_error( $activate_result ) ) {
@@ -724,21 +1105,27 @@ class BPIPluginProcessor {
         $bpi_tmp    = trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp/';
 
         return array_map( function ( $p ) use ( $bpi_tmp ) {
+            $p = is_array( $p ) ? $p : array();
             $sanitized = array(
                 'slug'              => sanitize_text_field( $p['slug'] ?? '' ),
                 'plugin_name'       => sanitize_text_field( $p['plugin_name'] ?? '' ),
                 'plugin_version'    => sanitize_text_field( $p['plugin_version'] ?? '' ),
-                'action'            => in_array( $p['action'] ?? '', array( 'install', 'update' ), true ) ? $p['action'] : 'install',
+                'action'            => 'install',
                 'installed_version' => sanitize_text_field( $p['installed_version'] ?? '' ),
                 'plugin_file'       => sanitize_text_field( $p['plugin_file'] ?? '' ),
-                'activate'          => ! empty( $p['activate'] ),
-                'network_activate'  => ! empty( $p['network_activate'] ),
+                'activate'          => wp_validate_boolean( $p['activate'] ?? false ),
+                'network_activate'  => wp_validate_boolean( $p['network_activate'] ?? false ),
             );
+            // Do not trust the client for the action: derive it from what is installed.
+            if ( $this->isSafeSlug( $sanitized['slug'] ) && $this->isPluginInstalled( $sanitized['slug'] ) ) {
+                $sanitized['action'] = 'update';
+            }
+
             $file_path = $p['file_path'] ?? '';
             if ( '' !== $file_path ) {
                 $real_path = realpath( $file_path );
                 $real_tmp  = realpath( $bpi_tmp );
-                if ( false !== $real_path && false !== $real_tmp && str_starts_with( $real_path, $real_tmp ) ) {
+                if ( false !== $real_path && false !== $real_tmp && str_starts_with( $real_path, rtrim( $real_tmp, '/\\' ) . DIRECTORY_SEPARATOR ) ) {
                     $sanitized['file_path'] = $real_path;
                 } else {
                     $sanitized['file_path'] = '';

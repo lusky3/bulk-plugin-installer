@@ -367,16 +367,24 @@ class BPIAdminPage {
         $queue          = $compat_checker->checkAll( $queue );
 
         // Get installed plugins for action labeling.
+        if ( function_exists( 'wp_clean_plugins_cache' ) ) {
+            wp_clean_plugins_cache( false );
+        }
         $installed_plugins = function_exists( 'get_plugins' ) ? get_plugins() : array();
         $installed_by_slug = array();
+        $active_plugins = (array) get_option( 'active_plugins', array() );
         foreach ( $installed_plugins as $plugin_file => $plugin_info ) {
             $slug = dirname( $plugin_file );
-            if ( '.' !== $slug ) {
-                $installed_by_slug[ $slug ] = array(
-                    'version'     => $plugin_info['Version'] ?? '',
-                    'plugin_file' => $plugin_file,
-                );
+            if ( '.' === $slug ) {
+                continue;
             }
+            if ( isset( $installed_by_slug[ $slug ] ) && ! $this->prefersPluginFile( $slug, $plugin_file, $installed_by_slug[ $slug ]['plugin_file'], $active_plugins ) ) {
+                continue;
+            }
+            $installed_by_slug[ $slug ] = array(
+                'version'     => $plugin_info['Version'] ?? '',
+                'plugin_file' => $plugin_file,
+            );
         }
 
         // Build preview data for each plugin.
@@ -390,6 +398,27 @@ class BPIAdminPage {
         $preview_items = apply_filters( 'bpi_preview_items', $preview_items, $queue );
 
         wp_send_json_success( array( 'plugins' => $preview_items ) );
+    }
+
+    /**
+     * Whether a candidate plugin file should replace the current pick for a slug.
+     *
+     * Preference: an active plugin, then `<slug>/<slug>.php`, then the first seen.
+     *
+     * @param string   $slug      Plugin folder.
+     * @param string   $candidate Candidate plugin file.
+     * @param string   $current   Currently chosen plugin file.
+     * @param string[] $active    Active plugin files.
+     * @return bool True to replace the current pick.
+     */
+    private function prefersPluginFile( string $slug, string $candidate, string $current, array $active ): bool {
+        $rank = static function ( string $file ) use ( $slug, $active ): int {
+            if ( in_array( $file, $active, true ) ) {
+                return 2;
+            }
+            return $file === $slug . '/' . $slug . '.php' ? 1 : 0;
+        };
+        return $rank( $candidate ) > $rank( $current );
     }
 
     /**
@@ -431,6 +460,8 @@ class BPIAdminPage {
                 ? __( 'Update', 'bulk-plugin-installer' )
                 : __( 'New Install', 'bulk-plugin-installer' ),
             'installed_version'    => $installed_version,
+            'file_path'            => $item['file_path'] ?? '',
+            'plugin_file'          => $installed_by_slug[ $slug ]['plugin_file'] ?? '',
             'update_type'          => $update_type,
             'compatible'           => $is_compatible,
             'compatibility_issues' => $item['compatibility_issues'] ?? array(),

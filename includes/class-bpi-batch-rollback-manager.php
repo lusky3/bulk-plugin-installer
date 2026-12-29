@@ -293,6 +293,7 @@ class BPIBatchRollbackManager {
                 'message' => $restore_result->get_error_message(),
             );
         } else {
+            $this->rollback->cleanupBackup( $backup_path );
             $results[] = array(
                 'slug'    => $slug,
                 'action'  => 'restore',
@@ -338,6 +339,7 @@ class BPIBatchRollbackManager {
     public function cleanupExpired(): void {
         $batch_ids     = $this->getActiveBatchIds();
         $still_active  = array();
+        $keep          = array();
 
         foreach ( $batch_ids as $batch_id ) {
             $manifest = get_transient( self::BATCH_TRANSIENT_PREFIX . $batch_id );
@@ -361,12 +363,37 @@ class BPIBatchRollbackManager {
             }
 
             $still_active[] = $batch_id;
+            foreach ( (array) ( $manifest['plugins'] ?? array() ) as $plugin ) {
+                if ( ! empty( $plugin['backup_path'] ) ) {
+                    $keep[] = (string) $plugin['backup_path'];
+                }
+            }
         }
 
         if ( $this->acquireBatchListLock() ) {
             update_option( self::ACTIVE_BATCHES_KEY, $still_active, false );
             $this->releaseBatchListLock();
         }
+
+        $this->cleanupOldBackups( $keep );
+    }
+
+    /**
+     * Delete backup folders that are older than the retention period.
+     *
+     * Works from the folder names alone, so it needs no manifest. An extra hour
+     * protects a rollback that starts just before expiry. Backups named in a
+     * live manifest are kept, which covers a retention setting lowered after
+     * the batch ran.
+     *
+     * @param string[] $keep Backup paths that must not be deleted.
+     */
+    private function cleanupOldBackups( array $keep ): void {
+        $retention_hours = (int) $this->settings->getOption( 'bpi_rollback_retention' );
+        if ( $retention_hours < 1 ) {
+            $retention_hours = 24;
+        }
+        $this->rollback->cleanupOldBackups( $retention_hours * 3600 + 3600, $keep );
     }
 
     /**
@@ -550,6 +577,7 @@ class BPIBatchRollbackManager {
      * @return string Absolute path to the plugin directory.
      */
     protected function getPluginDir( string $slug ): string {
-        return WP_CONTENT_DIR . '/plugins/' . $slug;
+        $plugins_dir = defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : WP_CONTENT_DIR . '/plugins';
+        return trailingslashit( $plugins_dir ) . basename( $slug );
     }
 }

@@ -317,4 +317,66 @@ class RollbackManagerTest extends TestCase {
         $this->manager->removePartialInstall( $this->tmpDir . '/nonexistent-plugin' );
         $this->assertTrue( true, 'removePartialInstall should not throw for missing dir' );
     }
+
+    private function makeBackupDir( string $name ): string {
+        $base = WP_CONTENT_DIR . '/bpi-backups';
+        if ( ! is_dir( $base ) ) {
+            mkdir( $base, 0755, true );
+        }
+        $dir = $base . '/' . $name;
+        mkdir( $dir );
+        file_put_contents( $dir . '/a.php', '<?php' );
+        return $dir;
+    }
+
+    public function test_cleanup_old_backups_deletes_old_and_keeps_recent(): void {
+        $old    = $this->makeBackupDir( 'plug_' . ( time() - 10 * 3600 ) . '_abc123' );
+        $recent = $this->makeBackupDir( 'plug_' . time() . '_def456' );
+
+        $this->manager->cleanupOldBackups( 3600 );
+
+        $this->assertDirectoryDoesNotExist( $old );
+        $this->assertDirectoryExists( $recent );
+    }
+
+    public function test_cleanup_old_backups_keeps_listed_paths(): void {
+        $old = $this->makeBackupDir( 'plug_' . ( time() - 10 * 3600 ) . '_abc123' );
+
+        $this->manager->cleanupOldBackups( 3600, array( $old ) );
+
+        $this->assertDirectoryExists( $old );
+    }
+
+    public function test_cleanup_old_backups_ignores_symlinks_and_other_names(): void {
+        $other  = $this->makeBackupDir( 'notabackup' );
+        $target = $this->tmpDir . '/target';
+        mkdir( $target );
+        $link = WP_CONTENT_DIR . '/bpi-backups/plug_' . ( time() - 10 * 3600 ) . '_lnk123';
+        symlink( $target, $link );
+
+        $this->manager->cleanupOldBackups( 3600 );
+
+        $this->assertDirectoryExists( $other );
+        $this->assertDirectoryExists( $target );
+        $this->assertTrue( is_link( $link ) );
+        unlink( $link );
+    }
+
+    public function test_cleanup_old_backups_without_backup_folder_is_a_noop(): void {
+        $this->manager->cleanupOldBackups( 3600 );
+        $this->assertTrue( true );
+    }
+
+    public function test_failed_restore_then_cleanup_keeps_the_backup(): void {
+        $plugin = $this->tmpDir . '/plug';
+        mkdir( $plugin );
+        file_put_contents( $plugin . '/a.php', '<?php' );
+        $backup = $this->manager->createBackup( $plugin );
+        $this->assertIsString( $backup );
+
+        // A backup made just now is far younger than any retention period.
+        $this->manager->cleanupOldBackups( 25 * 3600 );
+
+        $this->assertDirectoryExists( $backup );
+    }
 }

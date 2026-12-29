@@ -485,4 +485,50 @@ class BatchRollbackManagerTest extends TestCase {
             ),
         );
     }
+
+    // ------------------------------------------------------------------
+    // Age-based backup cleanup
+    // ------------------------------------------------------------------
+
+    private function recordUpdateBatch( string $id, string $path ): void {
+        $this->manager->recordBatch(
+            $id,
+            array( 'plugins' => array( array( 'slug' => 'p', 'action' => 'update', 'status' => 'success', 'backup_path' => $path ) ) )
+        );
+    }
+
+    public function test_cleanup_expired_ages_out_backups_with_retention_plus_one_hour(): void {
+        $this->rollback->expects( $this->once() )
+            ->method( 'cleanupOldBackups' )
+            ->with( 24 * 3600 + 3600, array() );
+
+        $this->manager->cleanupExpired();
+    }
+
+    public function test_cleanup_expired_uses_retention_setting(): void {
+        update_option( 'bpi_rollback_retention', 48 );
+        $this->rollback->expects( $this->once() )
+            ->method( 'cleanupOldBackups' )
+            ->with( 48 * 3600 + 3600, array() );
+
+        $this->manager->cleanupExpired();
+    }
+
+    public function test_cleanup_expired_keeps_backups_of_live_manifests(): void {
+        $this->recordUpdateBatch( 'live_1', '/backups/p_1111111111_abcdef' );
+        $this->rollback->expects( $this->once() )
+            ->method( 'cleanupOldBackups' )
+            ->with( $this->anything(), array( '/backups/p_1111111111_abcdef' ) );
+
+        $this->manager->cleanupExpired();
+    }
+
+    public function test_missing_manifest_alone_never_deletes_backups(): void {
+        global $bpi_test_transients;
+        $this->recordUpdateBatch( 'gone_1', '/backups/p_1111111111_abcdef' );
+        unset( $bpi_test_transients['bpi_batch_gone_1'] );
+        $this->rollback->expects( $this->never() )->method( 'cleanupBackup' );
+
+        $this->manager->cleanupExpired();
+    }
 }

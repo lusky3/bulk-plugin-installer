@@ -168,6 +168,50 @@ class BPIRollbackManager {
     }
 
     /**
+     * Delete backup folders older than a maximum age.
+     *
+     * Only direct children of the backup folder are considered. A child is
+     * deleted when it is a real directory (not a symlink), its name ends in
+     * `_<unix time>_<6 chars>`, that time is older than the maximum age, and
+     * its path is not in the keep list. A folder that cannot be deleted is
+     * retried on the next run.
+     *
+     * @param int      $max_age Maximum age in seconds.
+     * @param string[] $keep    Backup paths that must not be deleted.
+     */
+    public function cleanupOldBackups( int $max_age, array $keep = array() ): void {
+        $base = rtrim( $this->getBackupBaseDir(), '/\\' );
+        if ( ! is_dir( $base ) ) {
+            return;
+        }
+
+        $keep_real = array();
+        foreach ( $keep as $path ) {
+            $real = realpath( (string) $path );
+            $keep_real[] = false !== $real ? $real : rtrim( (string) $path, '/\\' );
+        }
+
+        $entries = scandir( $base );
+        if ( false === $entries ) {
+            return;
+        }
+
+        foreach ( $entries as $entry ) {
+            $path = $base . '/' . $entry;
+            if ( '.' === $entry || '..' === $entry || is_link( $path ) || ! is_dir( $path ) ) {
+                continue;
+            }
+            if ( 1 !== preg_match( '/_(\d{10,})_[A-Za-z0-9]{6}$/', $entry, $m ) ) {
+                continue;
+            }
+            if ( time() - (int) $m[1] <= $max_age || in_array( $path, $keep_real, true ) || in_array( realpath( $path ), $keep_real, true ) ) {
+                continue;
+            }
+            $this->deleteDir( $path );
+        }
+    }
+
+    /**
      * Remove a partially installed plugin directory.
      *
      * Used to clean up after a failed new install.

@@ -198,6 +198,30 @@ if ( ! function_exists( 'trailingslashit' ) ) {
     }
 }
 
+if ( ! function_exists( 'untrailingslashit' ) ) {
+    function untrailingslashit( string $value ): string {
+        return rtrim( $value, '/\\' );
+    }
+}
+
+if ( ! function_exists( 'wp_validate_boolean' ) ) {
+    /**
+     * Stub for wp_validate_boolean().
+     *
+     * @param mixed $value Value to convert to a boolean.
+     * @return bool Boolean value.
+     */
+    function wp_validate_boolean( $value ): bool { // NOSONAR
+        if ( is_bool( $value ) ) {
+            return $value;
+        }
+        if ( is_string( $value ) && 'false' === strtolower( $value ) ) {
+            return false;
+        }
+        return (bool) $value;
+    }
+}
+
 if ( ! function_exists( 'add_action' ) ) {
     function add_action( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): void { // NOSONAR
         global $bpi_test_hooks;
@@ -216,6 +240,14 @@ if ( ! function_exists( 'do_action' ) ) {
 
 if ( ! function_exists( 'apply_filters' ) ) {
     function apply_filters( string $hook_name, $value, ...$args ) {
+        global $bpi_test_hooks;
+        foreach ( $bpi_test_hooks ?? array() as $hook ) {
+            if ( 'filter' === ( $hook['type'] ?? '' ) && $hook_name === ( $hook['hook'] ?? '' ) && is_callable( $hook['callback'] ?? null ) ) {
+                $accepted = $hook['accepted_args'] ?? 1;
+                $call_args = array_slice( array_merge( array( $value ), $args ), 0, max( 1, (int) $accepted ) );
+                $value = call_user_func_array( $hook['callback'], $call_args );
+            }
+        }
         return $value;
     }
 }
@@ -636,6 +668,15 @@ if ( ! class_exists( 'WP_Error' ) ) {
         public function get_error_code() { // NOSONAR
             $codes = array_keys( $this->errors );
             return ! empty( $codes ) ? $codes[0] : '';
+        }
+
+        /**
+         * Get all error codes.
+         *
+         * @return array Error codes.
+         */
+        public function get_error_codes(): array { // NOSONAR
+            return array_keys( $this->errors );
         }
 
         /**
@@ -1111,7 +1152,30 @@ if ( ! function_exists( 'get_plugins' ) ) {
      */
     function get_plugins( string $plugin_folder = '' ): array { // NOSONAR
         global $bpi_test_installed_plugins;
-        return $bpi_test_installed_plugins ?? array();
+        $all = $bpi_test_installed_plugins ?? array();
+        if ( '' === $plugin_folder ) {
+            return $all;
+        }
+        // Like core: only plugins inside the folder, keyed relative to it.
+        $prefix   = ltrim( $plugin_folder, '/' ) . '/';
+        $filtered = array();
+        foreach ( $all as $file => $data ) {
+            if ( str_starts_with( $file, $prefix ) ) {
+                $filtered[ substr( $file, strlen( $prefix ) ) ] = $data;
+            }
+        }
+        return $filtered;
+    }
+}
+
+if ( ! function_exists( 'wp_clean_plugins_cache' ) ) {
+    /**
+     * Stub for wp_clean_plugins_cache().
+     *
+     * @param bool $clear_update_cache Whether to clear the update cache.
+     */
+    function wp_clean_plugins_cache( bool $clear_update_cache = true ): void { // NOSONAR
+        // Nothing cached in unit tests.
     }
 }
 
@@ -1124,16 +1188,60 @@ if ( ! class_exists( 'Plugin_Upgrader' ) ) {
         public $skin;
         public $result;
 
+        /** @var bool Whether a test forced the next install() return value. */
+        public static bool $force = false;
+        /** @var mixed Forced install() return value. */
+        public static $forced_result = null;
+        /** @var \WP_Error|null Errors the skin should report after a forced run. */
+        public static $forced_errors = null;
+        /** @var array Arguments of the last install() call. */
+        public static array $last_install = array();
+        /** @var int Number of upgrade() calls. */
+        public static int $upgrade_calls = 0;
+        /** @var callable|null Optional callback executed inside install() to simulate hooks/exceptions. */
+        public static $on_install = null;
+
         public function __construct( $skin = null ) {
             $this->skin = $skin;
         }
 
+        public static function reset(): void {
+            self::$force         = false;
+            self::$forced_result = null;
+            self::$forced_errors = null;
+            self::$last_install  = array();
+            self::$upgrade_calls = 0;
+            self::$on_install    = null;
+        }
+
+        /**
+         * Like core install(): true on success, null on failure (the reason
+         * lives in the skin). Set $result to force a different return value.
+         */
         public function install( string $package, array $args = array() ) { // NOSONAR
+            self::$last_install = array( 'package' => $package, 'args' => $args );
+            if ( is_callable( self::$on_install ) ) {
+                $hook_result = ( self::$on_install )( $this, $package, $args );
+                if ( null !== $hook_result ) {
+                    return $hook_result;
+                }
+            }
+            if ( self::$force ) {
+                if ( self::$forced_errors && $this->skin instanceof \WP_Ajax_Upgrader_Skin ) {
+                    $this->skin->errors = self::$forced_errors;
+                }
+                return self::$forced_result;
+            }
             return $this->result ?? true;
         }
 
+        /**
+         * Like core upgrade(): the `package` argument is ignored and, when no
+         * update is offered, it fails with false.
+         */
         public function upgrade( string $plugin, array $args = array() ) { // NOSONAR
-            return $this->result ?? true;
+            self::$upgrade_calls++;
+            return $this->result ?? false;
         }
     }
 }
@@ -1142,8 +1250,11 @@ if ( ! class_exists( 'Plugin_Upgrader' ) ) {
 if ( ! class_exists( 'WP_Ajax_Upgrader_Skin' ) ) {
     class WP_Ajax_Upgrader_Skin { // NOSONAR
         public function __construct( $args = array() ) { /* WP API stub */ } // NOSONAR
+        /** @var \WP_Error|null Errors recorded by a forced upgrader run. */
+        public $errors = null; // NOSONAR
+
         public function get_errors(): \WP_Error { // NOSONAR
-            return new \WP_Error();
+            return $this->errors ?? new \WP_Error();
         }
     }
 }
@@ -1256,6 +1367,32 @@ if ( ! function_exists( 'add_filter' ) ) {
             'accepted_args' => $accepted_args,
         );
         return true;
+    }
+}
+
+if ( ! function_exists( 'remove_filter' ) ) {
+    /**
+     * Stub for remove_filter().
+     *
+     * @param string   $hook_name The filter hook to which the function to be removed is hooked.
+     * @param callable $callback  The callback to be removed from running when the filter is applied.
+     * @param int      $priority  The exact priority used when adding the original filter callback.
+     * @return bool Whether the function existed before it was removed.
+     */
+    function remove_filter( string $hook_name, $callback, int $priority = 10 ): bool { // NOSONAR
+        global $bpi_test_hooks;
+        $removed = false;
+        foreach ( $bpi_test_hooks ?? array() as $idx => $hook ) {
+            if ( 'filter' === ( $hook['type'] ?? '' )
+                && $hook_name === ( $hook['hook'] ?? '' )
+                && $callback === ( $hook['callback'] ?? null )
+                && $priority === ( $hook['priority'] ?? 10 ) ) {
+                unset( $bpi_test_hooks[ $idx ] );
+                $removed = true;
+            }
+        }
+        $bpi_test_hooks = array_values( $bpi_test_hooks ?? array() );
+        return $removed;
     }
 }
 

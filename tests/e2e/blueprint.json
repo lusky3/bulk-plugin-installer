@@ -1,0 +1,62 @@
+{
+  "landingPage": "/wp-admin/",
+  "steps": [
+    {
+      "step": "defineWpConfigConsts",
+      "consts": {
+        "WP_DEBUG": true,
+        "WP_DEBUG_DISPLAY": false,
+        "WP_DEBUG_LOG": true
+      }
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/e2e-existing"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/plugins/e2e-existing/keep.txt",
+      "data": "user data, must survive"
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/e2e-nest"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/plugins/e2e-nest/keep.txt",
+      "data": "nested user data, must survive"
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/e2e-nest/sub"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/plugins/e2e-nest/sub/inner.php",
+      "data": "<?php\n/**\n * Plugin Name: E2E Nested Inner\n * Version: 1.0.0\n */\n"
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/e2e-two"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/plugins/e2e-two/demo.php",
+      "data": "<?php\n/**\n * Plugin Name: Alpha E2E Two Demo\n * Version: 1.0.0\n */\n"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/plugins/e2e-two/secondary.php",
+      "data": "<?php\n/**\n * Plugin Name: Zeta E2E Two Secondary\n * Version: 1.0.0\n */\n"
+    },
+    {
+      "step": "activatePlugin",
+      "pluginPath": "bulk-plugin-installer/bulk-plugin-installer.php"
+    },
+    {
+      "step": "activatePlugin",
+      "pluginPath": "e2e-two/demo.php"
+    }
+  ]
+}

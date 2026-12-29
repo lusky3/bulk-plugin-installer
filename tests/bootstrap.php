@@ -20,6 +20,10 @@ if ( ! defined( 'WP_CONTENT_DIR' ) ) {
     define( 'WP_CONTENT_DIR', ABSPATH . 'wp-content' );
 }
 
+if ( ! defined( 'WP_PLUGIN_DIR' ) ) {
+    define( 'WP_PLUGIN_DIR', WP_CONTENT_DIR . '/plugins' );
+}
+
 // Load WordPress function stubs.
 require_once __DIR__ . '/wp-stubs.php'; // NOSONAR
 
