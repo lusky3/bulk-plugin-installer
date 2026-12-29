@@ -29,7 +29,7 @@ class BPIGithubUpdater {
      *
      * @var string
      */
-    const GITHUB_REPO = 'lusky3/bulk-plugin-installer-for-wordpress';
+    const GITHUB_REPO = 'lusky3/bulk-plugin-installer';
 
     /**
      * GitHub API URL for latest release.
