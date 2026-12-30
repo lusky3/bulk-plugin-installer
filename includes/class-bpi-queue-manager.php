@@ -32,6 +32,17 @@ class BPIQueueManager {
     private const TRANSIENT_EXPIRATION = 3600;
 
     /**
+     * Age in seconds after which an unreferenced ZIP in `bpi-tmp` counts as abandoned.
+     *
+     * Deliberately much longer than the queue lifetime: a live queue touches its
+     * ZIPs at every renewal, so only files nobody renewed for a day are removed.
+     * That also covers ZIPs left by queues created before this cleanup existed.
+     *
+     * @var int
+     */
+    private const ABANDONED_ZIP_AGE = 86400;
+
+    /**
      * Request-local cache for the queue to avoid redundant getAll() calls.
      *
      * @var array|null
@@ -85,7 +96,7 @@ class BPIQueueManager {
     /**
      * Get the absolute path of the private queue folder (`uploads/bpi-tmp/`).
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @return string Folder path with a trailing slash.
      */
@@ -100,7 +111,7 @@ class BPIQueueManager {
      * Writes an `index.php`, an Apache `.htaccess` deny rule and an IIS
      * `web.config` deny rule, each only when missing.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @return string Folder path with a trailing slash.
      */
@@ -123,9 +134,24 @@ class BPIQueueManager {
     }
 
     /**
+     * Build an unguessable path for a new queued ZIP.
+     *
+     * The slug is capped so the file name stays well under the 255 byte limit.
+     *
+     * @since 1.0.7
+     *
+     * @param string $slug Plugin slug.
+     * @return string Absolute path inside `bpi-tmp`.
+     */
+    public static function newZipPath( string $slug ): string {
+        $name = sanitize_file_name( substr( $slug, 0, 64 ) . '-' . bin2hex( random_bytes( 16 ) ) . '.zip' );
+        return self::getTempDir() . $name;
+    }
+
+    /**
      * Resolve a path to a ZIP that lives directly inside the queue folder.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @param string $file_path Path to check.
      * @return string Real path, or empty string when missing or outside `bpi-tmp`.
@@ -146,7 +172,7 @@ class BPIQueueManager {
     /**
      * Delete a queued ZIP, but only when it resolves inside `bpi-tmp`.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @param string $file_path Path to the ZIP.
      * @return bool True if a file was deleted.
@@ -163,10 +189,9 @@ class BPIQueueManager {
     /**
      * Refresh the modification time of every ZIP still named by the queue.
      *
-     * Each add or remove restarts the queue's expiry, so the ZIPs must age from
-     * the same moment, or purgeAbandonedZips() could delete a ZIP the queue still lists.
+     * Each add or remove restarts the queue's expiry, so the ZIPs age from the same moment.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @param array $queue Queue items that remain.
      */
@@ -180,11 +205,12 @@ class BPIQueueManager {
     }
 
     /**
-     * Delete ZIPs in `bpi-tmp` that are older than the queue lifetime.
+     * Delete ZIPs in `bpi-tmp` that nothing has touched for a day.
      *
-     * Queue entries expire after an hour, so older files are abandoned.
+     * A live queue refreshes the age of its ZIPs whenever its expiry restarts,
+     * so only abandoned files reach the cutoff. Other users' queues are not scanned.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @return int Number of files deleted.
      */
@@ -194,7 +220,7 @@ class BPIQueueManager {
             return 0;
         }
         $deleted = 0;
-        $cutoff  = time() - self::TRANSIENT_EXPIRATION;
+        $cutoff  = time() - self::ABANDONED_ZIP_AGE;
         foreach ( (array) glob( $dir . '*.zip' ) as $file ) {
             if ( is_file( $file ) && filemtime( $file ) < $cutoff && self::deleteQueuedZip( $file ) ) {
                 ++$deleted;
@@ -276,16 +302,51 @@ class BPIQueueManager {
     }
 
     /**
+     * Compare two file paths by their real location.
+     *
+     * @param string $a First path.
+     * @param string $b Second path.
+     * @return bool True if both name the same file.
+     */
+    private static function isSamePath( string $a, string $b ): bool {
+        $real_a = realpath( $a );
+        $real_b = realpath( $b );
+        if ( false === $real_a || false === $real_b ) {
+            return $a === $b;
+        }
+        return $real_a === $real_b;
+    }
+
+    /**
+     * Check whether the current user's queue still names a ZIP.
+     *
+     * @param string $file_path Path to the ZIP.
+     * @return bool True if a queue entry points at it.
+     */
+    private function queueNamesZip( string $file_path ): bool {
+        $this->cache = null;
+        foreach ( $this->getAll() as $item ) {
+            if ( self::isSamePath( (string) ( $item['file_path'] ?? '' ), $file_path ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Remove a plugin from the queue by slug.
      *
-     * The entry's ZIP is deleted too, when it lives inside `bpi-tmp`.
+     * The entry's ZIP is deleted too, when it lives inside `bpi-tmp`, and only
+     * after the queue change was saved.
      *
      * @since 1.0.0
      *
-     * @param string $slug Plugin slug to remove.
+     * @param string $slug     Plugin slug to remove.
+     * @param string $only_zip Optional. Remove the entry only if it still names this ZIP.
+     *                         A newer upload of the same slug is kept.
      * @return bool True if the item was found and removed, false otherwise.
      */
-    public function remove( string $slug ): bool {
+    public function remove( string $slug, string $only_zip = '' ): bool {
         if ( ! $this->acquireLock() ) {
             return false;
         }
@@ -295,37 +356,36 @@ class BPIQueueManager {
         $original = count( $queue );
 
         $removed_files = array();
+        $kept          = array();
         foreach ( $queue as $item ) {
-            if ( $item['slug'] === $slug ) {
+            $is_match = $item['slug'] === $slug
+                && ( '' === $only_zip || self::isSamePath( (string) ( $item['file_path'] ?? '' ), $only_zip ) );
+            if ( $is_match ) {
                 $removed_files[] = (string) ( $item['file_path'] ?? '' );
+            } else {
+                $kept[] = $item;
             }
         }
 
-        $queue = array_filter( $queue, function ( $item ) use ( $slug ) {
-            return $item['slug'] !== $slug;
-        } );
-
-        $queue = array_values( $queue );
-
-        if ( count( $queue ) === $original ) {
+        if ( count( $kept ) === $original ) {
             $this->releaseLock();
             return false;
         }
 
-        if ( empty( $queue ) ) {
-            delete_transient( $this->getTransientKey() );
-        } else {
-            set_transient( $this->getTransientKey(), $queue, self::TRANSIENT_EXPIRATION );
-            self::touchQueuedZips( $queue );
-        }
+        $saved = empty( $kept )
+            ? delete_transient( $this->getTransientKey() )
+            : set_transient( $this->getTransientKey(), $kept, self::TRANSIENT_EXPIRATION );
 
-        foreach ( $removed_files as $removed_file ) {
-            self::deleteQueuedZip( $removed_file );
+        if ( $saved ) {
+            self::touchQueuedZips( $kept );
+            foreach ( $removed_files as $removed_file ) {
+                self::deleteQueuedZip( $removed_file );
+            }
         }
 
         $this->cache = null;
         $this->releaseLock();
-        return true;
+        return (bool) $saved;
     }
 
     /**
@@ -333,7 +393,7 @@ class BPIQueueManager {
      *
      * Failed plugins stay queued so the user can retry. Does nothing on a dry run.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      *
      * @param array $selected Sanitized selection that was processed.
      * @param array $results  Per-plugin results of the batch.
@@ -352,8 +412,15 @@ class BPIQueueManager {
             if ( 'success' !== ( $result['status'] ?? '' ) || '' === $slug ) {
                 continue;
             }
-            $this->remove( $slug );
-            self::deleteQueuedZip( $files[ $slug ] ?? '' );
+            $file = $files[ $slug ] ?? '';
+            // Drops the entry only if it still names the processed ZIP; a newer upload stays queued.
+            if ( $this->remove( $slug, $file ) ) {
+                continue;
+            }
+            // Never delete a ZIP the queue still names (failed write, lock timeout).
+            if ( '' !== $file && ! $this->queueNamesZip( $file ) ) {
+                self::deleteQueuedZip( $file );
+            }
         }
     }
 
@@ -381,11 +448,18 @@ class BPIQueueManager {
      * @since 1.0.0
      */
     public function clear(): void {
+        $files = array();
         foreach ( $this->getAll() as $item ) {
-            self::deleteQueuedZip( (string) ( $item['file_path'] ?? '' ) );
+            $files[] = (string) ( $item['file_path'] ?? '' );
         }
-        delete_transient( $this->getTransientKey() );
+        $deleted = delete_transient( $this->getTransientKey() );
         $this->cache = null;
+        // Only delete the ZIPs once the queue no longer names them.
+        if ( $deleted || array() === $files ) {
+            foreach ( $files as $file ) {
+                self::deleteQueuedZip( $file );
+            }
+        }
     }
 
     /**

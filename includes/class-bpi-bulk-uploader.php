@@ -132,10 +132,10 @@ class BPIBulkUploader {
         // Move uploaded file to a persistent temp location so it survives the request.
         // The folder is web-readable by default, so protect it, drop abandoned
         // ZIPs, and use a random name so a queued (possibly paid) plugin cannot be guessed.
-        $bpi_tmp_dir = BPIQueueManager::ensureProtectedTempDir();
+        BPIQueueManager::ensureProtectedTempDir();
         BPIQueueManager::purgeAbandonedZips();
 
-        $dest_path = $bpi_tmp_dir . sanitize_file_name( $slug . '-' . bin2hex( random_bytes( 16 ) ) . '.zip' );
+        $dest_path = BPIQueueManager::newZipPath( $slug );
         if ( ! move_uploaded_file( $file_path, $dest_path ) && ! copy( $file_path, $dest_path ) ) {
             wp_send_json_error(
                 array( 'message' => __( 'Failed to save uploaded file.', 'bulk-plugin-installer' ) ),

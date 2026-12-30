@@ -24,7 +24,13 @@ class LifecycleTestableProcessor extends BPIPluginProcessor {
     /** @var array<string, true|\WP_Error> */
     public array $outcomes = array();
 
+    /** @var callable|null Runs during the upgrade, e.g. to simulate a concurrent upload. */
+    public $onUpgrade = null;
+
     protected function runUpgrader( string $action, string $file_path, string $plugin_file ): true|\WP_Error {
+        if ( null !== $this->onUpgrade ) {
+            ( $this->onUpgrade )();
+        }
         $slug = explode( '/', $plugin_file )[0];
         return $this->outcomes[ $slug ] ?? true;
     }
@@ -71,6 +77,9 @@ class QueueLifecycleTest extends TestCase {
     }
 
     protected function tearDown(): void {
+        global $bpi_test_set_transient_fails, $bpi_test_cache;
+        $bpi_test_set_transient_fails = false;
+        unset( $bpi_test_cache['bpi:bpi_queue_lock_1'] );
         foreach ( (array) glob( $this->tmpDir . '*.zip' ) as $file ) {
             unlink( $file );
         }
@@ -166,10 +175,10 @@ class QueueLifecycleTest extends TestCase {
         $this->assertStringContainsString( 'denied', (string) file_get_contents( $dir . '.htaccess' ) );
     }
 
-    public function test_purge_removes_only_zips_older_than_the_queue_lifetime(): void {
+    public function test_purge_removes_only_zips_untouched_for_a_day(): void {
         $old   = $this->makeZip( 'old-1.zip' );
         $fresh = $this->makeZip( 'fresh-1.zip' );
-        touch( $old, time() - 7200 );
+        touch( $old, time() - 2 * 86400 );
 
         $this->assertSame( 1, BPIQueueManager::purgeAbandonedZips() );
         $this->assertFileDoesNotExist( $old );
@@ -311,5 +320,115 @@ class QueueLifecycleTest extends TestCase {
         \WP_CLI::error( 'boom', false );
         \WP_CLI::halt( 2 );
         $this->assertSame( 2, $bpi_test_cli_halt_code );
+    }
+
+    public function test_purge_keeps_a_zip_older_than_the_queue_lifetime_but_under_a_day(): void {
+        $zip = $this->makeZip( 'mid-1.zip' );
+        touch( $zip, time() - 7200 ); // Two hours: queue expired, but not abandoned yet.
+
+        $this->assertSame( 0, BPIQueueManager::purgeAbandonedZips() );
+        $this->assertFileExists( $zip );
+    }
+
+    public function test_renewed_queue_keeps_an_old_zip_through_purge(): void {
+        $a = $this->makeZip( 'a-1.zip' );
+        $this->enqueue( 'a', $a );
+        touch( $a, time() - 3 * 86400 ); // Stale file, as from a queue made before the upgrade.
+
+        $this->enqueue( 'b', $this->makeZip( 'b-1.zip' ) ); // Renewal touches A.
+
+        $this->assertSame( 0, BPIQueueManager::purgeAbandonedZips() );
+        $this->assertFileExists( $a );
+    }
+
+    public function test_finished_batch_keeps_a_newer_upload_of_the_same_slug(): void {
+        global $bpi_test_json_responses;
+        $old = $this->makeZip( 'same-old.zip' );
+        $new = $this->makeZip( 'same-new.zip' );
+        $this->enqueue( 'same', $old );
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['selected_plugins'] = $this->selection( array( 'same' ), array( 'same' => $old ) );
+        $processor = $this->processor();
+        // The user re-uploads the same plugin while the batch is running.
+        $processor->onUpgrade = function () use ( $new ) {
+            $this->enqueue( 'same', $new );
+        };
+        $processor->handleAjaxProcess();
+
+        $this->assertSame( 'success', $bpi_test_json_responses[0]['data']['results'][0]['status'] );
+        $this->assertTrue( $this->queue->hasDuplicate( 'same' ) );
+        $this->assertFileExists( $new );
+        $this->assertFileDoesNotExist( $old );
+    }
+
+    public function test_failed_queue_write_keeps_entry_and_zip(): void {
+        global $bpi_test_set_transient_fails;
+        $zip = $this->makeZip( 'keep-1.zip' );
+        $this->enqueue( 'keep', $zip );
+        $this->enqueue( 'other', $this->makeZip( 'other-1.zip' ) );
+
+        $bpi_test_set_transient_fails = true;
+        $removed = $this->queue->remove( 'keep' );
+        $bpi_test_set_transient_fails = false;
+
+        $this->assertFalse( $removed );
+        $this->assertFileExists( $zip );
+        $this->assertTrue( $this->queue->hasDuplicate( 'keep' ) );
+    }
+
+    public function test_processed_zip_is_kept_when_the_queue_write_fails(): void {
+        global $bpi_test_set_transient_fails;
+        $zip = $this->makeZip( 'good-1.zip' );
+        $this->enqueue( 'good', $zip );
+        $this->enqueue( 'other', $this->makeZip( 'other-1.zip' ) );
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['selected_plugins'] = $this->selection( array( 'good' ), array( 'good' => $zip ) );
+        $bpi_test_set_transient_fails = true;
+        $this->processor()->handleAjaxProcess();
+        $bpi_test_set_transient_fails = false;
+
+        $this->assertTrue( $this->queue->hasDuplicate( 'good' ) );
+        $this->assertFileExists( $zip );
+    }
+
+    public function test_processed_zip_is_kept_when_the_queue_lock_times_out(): void {
+        global $bpi_test_cache;
+        $zip = $this->makeZip( 'lock-1.zip' );
+        $this->enqueue( 'lock', $zip );
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['selected_plugins'] = $this->selection( array( 'lock' ), array( 'lock' => $zip ) );
+        $bpi_test_cache['bpi:bpi_queue_lock_1'] = 1; // Another request holds the lock.
+        $this->processor()->handleAjaxProcess();
+        unset( $bpi_test_cache['bpi:bpi_queue_lock_1'] );
+
+        $this->assertTrue( $this->queue->hasDuplicate( 'lock' ) );
+        $this->assertFileExists( $zip );
+    }
+
+    public function test_queue_path_through_a_symlink_still_matches_the_processed_zip(): void {
+        $zip  = $this->makeZip( 'link-1.zip' );
+        $link = sys_get_temp_dir() . '/bpi-link-' . uniqid();
+        symlink( rtrim( $this->tmpDir, '/' ), $link );
+        $this->enqueue( 'link', $link . '/link-1.zip' ); // Raw path through the symlink.
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['selected_plugins'] = $this->selection( array( 'link' ), array( 'link' => $zip ) ); // realpath form.
+        $this->processor()->handleAjaxProcess();
+        unlink( $link );
+
+        $this->assertFalse( $this->queue->hasDuplicate( 'link' ) );
+        $this->assertFileDoesNotExist( $zip );
+    }
+
+    public function test_long_slug_gives_a_short_enough_zip_name(): void {
+        $slug = str_repeat( 'a', 230 );
+        $path = BPIQueueManager::newZipPath( $slug );
+
+        $this->assertLessThanOrEqual( 255, strlen( basename( $path ) ) );
+        $this->assertMatchesRegularExpression( '/-[0-9a-f]{32}\\.zip$/', $path );
+        $this->assertStringStartsWith( $this->tmpDir, $path );
     }
 }

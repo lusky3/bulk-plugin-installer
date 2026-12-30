@@ -139,7 +139,7 @@ class BPIPluginProcessor {
      *
      * @param BPIQueueManager $queueManager Queue manager instance.
      *
-     * @since 1.2.0
+     * @since 1.0.7
      */
     public function setQueueManager( BPIQueueManager $queueManager ): void {
         $this->queueManager = $queueManager;

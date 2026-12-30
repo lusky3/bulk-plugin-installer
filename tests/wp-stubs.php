@@ -906,7 +906,10 @@ if ( ! function_exists( 'set_transient' ) ) {
      * @return bool True if the value was set.
      */
     function set_transient( string $transient, $value, int $expiration = 0 ): bool { // NOSONAR
-        global $bpi_test_transients;
+        global $bpi_test_transients, $bpi_test_set_transient_fails;
+        if ( ! empty( $bpi_test_set_transient_fails ) ) {
+            return false;
+        }
         $bpi_test_transients[ $transient ] = array(
             'value'      => $value,
             'expiration' => $expiration,
@@ -1022,6 +1025,10 @@ if ( ! function_exists( 'size_format' ) ) {
     }
 }
 
+
+if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+    define( 'DAY_IN_SECONDS', 86400 );
+}
 
 if ( ! function_exists( 'wp_delete_file' ) ) {
     /**
