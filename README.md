@@ -60,8 +60,8 @@ The plugin checks GitHub for updates automatically and will notify you when a ne
 # Install from ZIP files
 wp bulk-plugin install plugin-a.zip plugin-b.zip
 
-# Install from a saved profile
-wp bulk-plugin install --profile=my-stack
+# Preview a saved profile (profiles are preview-only on the command line; they store no ZIP files)
+wp bulk-plugin install --profile=my-stack --dry-run
 
 # Dry run
 wp bulk-plugin install plugin-a.zip --dry-run

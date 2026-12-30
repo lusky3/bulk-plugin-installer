@@ -130,11 +130,11 @@ class BPIBulkUploader {
         $slug    = $analysis['slug'];
 
         // Move uploaded file to a persistent temp location so it survives the request.
-        $upload_dir  = wp_upload_dir();
-        $bpi_tmp_dir = trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp/';
-        wp_mkdir_p( $bpi_tmp_dir );
+        // The folder is web-readable by default, so protect it, drop abandoned
+        // ZIPs, and use a random name so a queued (possibly paid) plugin cannot be guessed.
+        BPIQueueManager::ensureProtectedTempDir();
 
-        $dest_path = $bpi_tmp_dir . sanitize_file_name( $slug . '-' . time() . '.zip' );
+        $dest_path = BPIQueueManager::newZipPath( $slug );
         if ( ! move_uploaded_file( $file_path, $dest_path ) && ! copy( $file_path, $dest_path ) ) {
             wp_send_json_error(
                 array( 'message' => __( 'Failed to save uploaded file.', 'bulk-plugin-installer' ) ),
@@ -176,12 +176,16 @@ class BPIBulkUploader {
         ) );
 
         if ( ! $added ) {
+            BPIQueueManager::deleteQueuedZip( $dest_path ); // Nothing queued it, so nothing will ever use this file.
             wp_send_json_error(
                 array( 'message' => __( 'Failed to add plugin to queue. Please try again.', 'bulk-plugin-installer' ) ),
                 500
             );
             return;
         }
+
+        // Purge only after the queue was renewed, so this user's own ZIPs are fresh first.
+        BPIQueueManager::purgeAbandonedZips();
 
         wp_send_json_success(
             array(

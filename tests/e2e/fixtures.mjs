@@ -76,6 +76,8 @@ export function buildFixtures(dir) {
   // Active plugin whose update renames the main file.
   write('e2e-ren-1.0.0.zip', [['e2e-ren/e2e-ren.php', header('E2E Rename', '1.0.0')]]);
   write('e2e-ren-2.0.0.zip', [['e2e-ren/main.php', header('E2E Rename', '2.0.0')]]);
+  write('e2e-life-1.0.0.zip', [['e2e-life/e2e-life.php', header('E2E Lifecycle', '1.0.0')]]);
+  write('e2e-life-fail-1.0.0.zip', [['e2e-life-fail/e2e-life-fail.php', header('E2E Lifecycle Fail', '1.0.0')]]);
   write('e2e-exp-1.0.0.zip', [['e2e-exp/e2e-exp.php', header('E2E Expire', '1.0.0')]]);
   write('e2e-exp-2.0.0.zip', [['e2e-exp/e2e-exp.php', header('E2E Expire', '2.0.0')]]);
   return out;

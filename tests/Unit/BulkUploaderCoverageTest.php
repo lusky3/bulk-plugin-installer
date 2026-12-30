@@ -69,6 +69,54 @@ class BulkUploaderCoverageTest extends TestCase {
         $this->assertArrayHasKey( 'headers', $bpi_test_json_responses[0]['data'] );
     }
 
+    private function uploadValidZip( string $slug ): void {
+        $zip_path = $this->createValidPluginZip( $slug );
+        $_POST['_wpnonce'] = 'valid';
+        $_FILES['plugin_zip'] = array(
+            'tmp_name' => $zip_path,
+            'name'     => $slug . '.zip',
+            'size'     => filesize( $zip_path ),
+            'error'    => UPLOAD_ERR_OK,
+        );
+        $this->uploader->handleUpload();
+    }
+
+    public function test_failed_queue_add_deletes_the_just_stored_zip_and_skips_the_purge(): void {
+        global $bpi_test_set_transient_fails, $bpi_test_json_responses;
+        $dir   = \BPIQueueManager::ensureProtectedTempDir();
+        $stale = $dir . 'stale-' . uniqid() . '.zip';
+        file_put_contents( $stale, 'zip' );
+        touch( $stale, time() - 3 * 86400 );
+        $before = (array) glob( $dir . '*.zip' );
+
+        $bpi_test_set_transient_fails = true;
+        $this->uploadValidZip( 'failing-add' );
+        $bpi_test_set_transient_fails = false;
+
+        $this->assertFalse( $bpi_test_json_responses[0]['success'] );
+        $this->assertEqualsCanonicalizing( $before, (array) glob( $dir . '*.zip' ), 'No ZIP is left behind and no purge ran.' );
+        wp_delete_file( $stale );
+    }
+
+    public function test_successful_upload_purges_abandoned_zips_after_queueing(): void {
+        global $bpi_test_json_responses;
+        $dir   = \BPIQueueManager::ensureProtectedTempDir();
+        $stale = $dir . 'stale-' . uniqid() . '.zip';
+        file_put_contents( $stale, 'zip' );
+        touch( $stale, time() - 3 * 86400 );
+
+        $this->uploadValidZip( 'purging-add' );
+
+        $this->assertTrue( $bpi_test_json_responses[0]['success'] );
+        $this->assertFileDoesNotExist( $stale );
+        $queue = ( new \BPIQueueManager() )->getAll();
+        foreach ( $queue as $item ) {
+            if ( 'purging-add' === $item['slug'] ) {
+                $this->assertFileExists( $item['file_path'] );
+            }
+        }
+    }
+
     public function test_handle_upload_rejects_invalid_zip(): void {
         global $bpi_test_json_responses;
 

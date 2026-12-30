@@ -63,6 +63,13 @@ class BPIPluginProcessor {
     private ?BPIBatchRollbackManager $batchRollbackManager = null;
 
     /**
+     * Queue manager instance (optional, created on first use).
+     *
+     * @var BPIQueueManager|null
+     */
+    private ?BPIQueueManager $queueManager = null;
+
+    /**
      * Whether the running batch will be recorded as a rollback manifest.
      *
      * Only then is the backup of a successful update kept; otherwise nothing
@@ -125,6 +132,29 @@ class BPIPluginProcessor {
      */
     public function setBatchRollbackManager( BPIBatchRollbackManager $batchRollbackManager ): void {
         $this->batchRollbackManager = $batchRollbackManager;
+    }
+
+    /**
+     * Set the queue manager used to read and clear queue entries.
+     *
+     * @param BPIQueueManager $queueManager Queue manager instance.
+     *
+     * @since 1.0.7
+     */
+    public function setQueueManager( BPIQueueManager $queueManager ): void {
+        $this->queueManager = $queueManager;
+    }
+
+    /**
+     * Get the queue manager, creating one when none was injected.
+     *
+     * @return BPIQueueManager Queue manager.
+     */
+    private function getQueueManager(): BPIQueueManager {
+        if ( null === $this->queueManager ) {
+            $this->queueManager = new BPIQueueManager();
+        }
+        return $this->queueManager;
     }
 
     /**
@@ -332,6 +362,9 @@ class BPIPluginProcessor {
             $this->recordingBatch = false;
         }
         $summary = $this->getBatchSummary();
+
+        // Successful plugins leave the queue and their ZIPs are deleted (never on a dry run).
+        $this->getQueueManager()->removeProcessed( $selected, $results, $dry_run );
 
         // Record batch manifest for rollback (skip for dry runs).
         if ( ! $dry_run && null !== $this->batchRollbackManager ) {
@@ -1104,7 +1137,15 @@ class BPIPluginProcessor {
         $upload_dir = wp_upload_dir();
         $bpi_tmp    = trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp/';
 
-        return array_map( function ( $p ) use ( $bpi_tmp ) {
+        // The browser does not send requires_php; take it from the server-side queue entry.
+        $requires_php = array();
+        foreach ( $this->getQueueManager()->getAll() as $queued ) {
+            $requires_php[ $queued['slug'] ?? '' ] = (string) ( $queued['requires_php'] ?? '' );
+        }
+
+        $clean = array();
+        $seen  = array();
+        foreach ( $selected as $p ) {
             $p = is_array( $p ) ? $p : array();
             $sanitized = array(
                 'slug'              => sanitize_text_field( $p['slug'] ?? '' ),
@@ -1116,6 +1157,7 @@ class BPIPluginProcessor {
                 'activate'          => wp_validate_boolean( $p['activate'] ?? false ),
                 'network_activate'  => wp_validate_boolean( $p['network_activate'] ?? false ),
             );
+            $sanitized['requires_php'] = sanitize_text_field( $requires_php[ $sanitized['slug'] ] ?? '' );
             // Do not trust the client for the action: derive it from what is installed.
             if ( $this->isSafeSlug( $sanitized['slug'] ) && $this->isPluginInstalled( $sanitized['slug'] ) ) {
                 $sanitized['action'] = 'update';
@@ -1141,8 +1183,15 @@ class BPIPluginProcessor {
                 $sanitized['plugin_file'] = $slug . '/' . $slug . '.php';
             }
 
-            return $sanitized;
-        }, $selected );
+            // One entry per slug: a repeated slug would collapse the selection-to-result match.
+            if ( '' !== $slug && isset( $seen[ $slug ] ) ) {
+                continue;
+            }
+            $seen[ $slug ] = true;
+            $clean[]       = $sanitized;
+        }
+
+        return $clean;
     }
 
     /**

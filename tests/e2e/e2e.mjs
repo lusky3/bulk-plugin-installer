@@ -68,11 +68,14 @@ async function upload(zip) {
 }
 
 // Mirrors what the admin JS sends: every field of the preview item.
+const tmpDir = path.join(uploads, 'bpi-tmp');
+// tmpDir comes from the test-controlled BPI_E2E_UPLOADS mount, never from request data.
+const queuedZips = (slug) => fs.readdirSync(tmpDir) // nosemgrep
+  .filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
 function truncateQueued(slug) {
-  const dir = path.join(uploads, 'bpi-tmp');
-  const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
-  if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${dir}`);
-  for (const f of files) fs.truncateSync(path.join(dir, f), 40);
+  const files = queuedZips(slug);
+  if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${tmpDir}`);
+  for (const f of files) fs.truncateSync(path.join(tmpDir, f), 40); // nosemgrep
 }
 
 async function flow(zip, { activate = true, corrupt = false } = {}) {
@@ -203,6 +206,51 @@ await flow('e2e-exp-2.0.0.zip');
 check('update backup is kept for rollback', (await backups()).some((b) => b.startsWith('e2e-exp_')), JSON.stringify(await backups()));
 await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_expire' }) });
 check('expired batch backups are removed by the cleanup cron', !(await backups()).some((b) => b.startsWith('e2e-exp_')), JSON.stringify(await backups()));
+
+// 14. Queue and ZIP lifecycle: successes are cleaned up, failures and dry runs are kept.
+const previewSlugs = async () => (parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_preview', _wpnonce: A.previewNonce }) })).text).data?.plugins || []).map((x) => x.slug);
+const processBody = (item, extra = {}) => {
+  const b = new URLSearchParams({ action: 'bpi_process', _wpnonce: A.processNonce, dry_run: '0', ...extra });
+  for (const k of ['slug', 'plugin_name', 'plugin_version', 'action', 'installed_version', 'file_path', 'plugin_file']) b.set(`selected_plugins[0][${k}]`, item[k] ?? '');
+  b.set('selected_plugins[0][activate]', 'false');
+  return b;
+};
+const previewItem = async (slug) => (parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_preview', _wpnonce: A.previewNonce }) })).text).data?.plugins || []).filter((x) => x.slug === slug).pop();
+
+// 14a. Dry run keeps the queue entry and the ZIP.
+await upload('e2e-life-1.0.0.zip');
+check('queued ZIP has an unguessable name', queuedZips('e2e-life').length === 1 && /^e2e-life-[0-9a-f]{32}\.zip$/.test(queuedZips('e2e-life')[0] || ''), JSON.stringify(queuedZips('e2e-life')));
+const tmpListing = fs.readdirSync(tmpDir); // nosemgrep
+check('bpi-tmp has an index.php guard', tmpListing.includes('index.php') && tmpListing.includes('.htaccess'), JSON.stringify(tmpListing));
+let item = await previewItem('e2e-life');
+const dry = parse((await req(ajax, { method: 'POST', body: processBody(item, { dry_run: '1' }) })).text);
+check('dry run succeeds', dry.data?.results?.[0]?.is_dry_run === true, JSON.stringify(dry).slice(0, 300));
+check('dry run keeps the ZIP', queuedZips('e2e-life').length === 1);
+check('dry run keeps the queue entry', (await previewSlugs()).includes('e2e-life'));
+
+// 14b. Real install removes the queue entry and the ZIP.
+const real = parse((await req(ajax, { method: 'POST', body: processBody(item) })).text);
+check('lifecycle install succeeds', real.data?.results?.[0]?.status === 'success', JSON.stringify(real).slice(0, 300));
+check('installed plugin ZIP is deleted from bpi-tmp', queuedZips('e2e-life').length === 0, JSON.stringify(queuedZips('e2e-life')));
+check('installed plugin is gone from the next preview', !(await previewSlugs()).includes('e2e-life'), JSON.stringify(await previewSlugs()));
+
+// 14c. A failed install keeps its queue entry and ZIP so it can be retried.
+await upload('e2e-life-fail-1.0.0.zip');
+item = await previewItem('e2e-life-fail');
+truncateQueued('e2e-life-fail');
+const bad = parse((await req(ajax, { method: 'POST', body: processBody(item) })).text);
+check('failing install is reported as failed', bad.data?.results?.[0]?.status === 'failed', JSON.stringify(bad).slice(0, 300));
+check('failed plugin keeps its ZIP', queuedZips('e2e-life-fail').length === 1);
+check('failed plugin stays in the queue', (await previewSlugs()).includes('e2e-life-fail'));
+
+// 14d. Re-uploading the same plugin replaces the entry and deletes the old ZIP.
+await upload('e2e-life-fail-1.0.0.zip');
+check('re-upload leaves exactly one ZIP for the slug', queuedZips('e2e-life-fail').length === 1, JSON.stringify(queuedZips('e2e-life-fail')));
+
+// 14e. Removing an entry from the queue deletes its ZIP.
+const rm = await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_queue_remove', _wpnonce: A.queueRemoveNonce, slug: 'e2e-life-fail' }) });
+check('queue remove succeeds', parse(rm.text).success === true, rm.text.slice(0, 200));
+check('queue remove deletes the ZIP', queuedZips('e2e-life-fail').length === 0, JSON.stringify(queuedZips('e2e-life-fail')));
 
 if (failures.length) {
   console.error(`\n${failures.length} check(s) failed:\n - ${failures.join('\n - ')}`);

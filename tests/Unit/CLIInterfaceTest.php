@@ -219,7 +219,7 @@ class CLIInterfaceTest extends TestCase {
             ),
         );
 
-        $this->cli->install( array(), array( 'profile' => 'my-profile', 'yes' => true ) );
+        $this->cli->install( array(), array( 'profile' => 'my-profile', 'dry-run' => true ) );
 
         $logs = $this->getCliMessages( 'log' );
         $profile_log = array_filter( $logs, function ( $l ) {
@@ -232,7 +232,7 @@ class CLIInterfaceTest extends TestCase {
     // install() — confirmation prompt (no --yes)
     // ---------------------------------------------------------------
 
-    public function test_install_without_yes_halts_for_confirmation(): void {
+    public function test_install_from_profile_without_dry_run_errors_before_prompting(): void {
         global $bpi_test_options, $bpi_test_cli_halt_code;
 
         $bpi_test_options['bpi_profiles'] = array(
@@ -248,12 +248,14 @@ class CLIInterfaceTest extends TestCase {
 
         $this->cli->install( array(), array( 'profile' => 'test-profile' ) );
 
-        $this->assertSame( 0, $bpi_test_cli_halt_code );
-        $lines = $this->getCliMessages( 'line' );
-        $prompt_lines = array_filter( $lines, function ( $l ) {
+        $this->assertSame( 2, $bpi_test_cli_halt_code );
+        $errors = $this->getCliMessages( 'error' );
+        $this->assertNotEmpty( $errors );
+        $this->assertStringContainsString( 'cannot be installed', $errors[0]['message'] );
+        $prompt_lines = array_filter( $this->getCliMessages( 'line' ), function ( $l ) {
             return strpos( $l['message'], 'About to process' ) !== false;
         } );
-        $this->assertNotEmpty( $prompt_lines );
+        $this->assertEmpty( $prompt_lines );
     }
 
     // ---------------------------------------------------------------

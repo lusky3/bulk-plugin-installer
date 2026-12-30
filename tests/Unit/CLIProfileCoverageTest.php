@@ -107,7 +107,7 @@ class CLIProfileCoverageTest extends TestCase {
         $bpi_test_cli_log       = array();
         $bpi_test_cli_halt_code = null;
 
-        $this->cli->install( array(), array( 'profile' => 'test-cli-profile', 'yes' => true ) );
+        $this->cli->install( array(), array( 'profile' => 'test-cli-profile', 'dry-run' => true ) );
 
         $messages = array_column( $bpi_test_cli_log, 'message' );
         $combined = implode( ' ', $messages );
@@ -150,5 +150,32 @@ class CLIProfileCoverageTest extends TestCase {
 
         $types = array_column( $bpi_test_cli_log, 'type' );
         $this->assertContains( 'warning', $types );
+    }
+
+    public function test_install_from_profile_without_dry_run_reports_clear_error(): void {
+        global $bpi_test_cli_log, $bpi_test_cli_halt_code, $bpi_test_options;
+
+        $bpi_test_options['bpi_profiles'] = array(
+            array(
+                'id'         => 1,
+                'name'       => 'no-zip-profile',
+                'created_at' => '2025-01-01T00:00:00+00:00',
+                'plugins'    => array(
+                    array( 'slug' => 'prof-plugin', 'name' => 'Prof Plugin', 'version' => '1.0.0' ),
+                ),
+            ),
+        );
+        $bpi_test_cli_log       = array();
+        $bpi_test_cli_halt_code = null;
+
+        $this->cli->install( array(), array( 'profile' => 'no-zip-profile', 'yes' => true ) );
+
+        $errors = array_values( array_filter( $bpi_test_cli_log, static fn( $l ) => 'error' === $l['type'] ) );
+        $this->assertNotEmpty( $errors );
+        $this->assertStringContainsString( 'cannot be installed', $errors[0]['message'] );
+        $this->assertStringContainsString( 'do not store plugin ZIP files', $errors[0]['message'] );
+        $this->assertSame( 2, $bpi_test_cli_halt_code );
+        $combined = implode( ' ', array_column( $bpi_test_cli_log, 'message' ) );
+        $this->assertStringNotContainsString( 'Summary', $combined );
     }
 }

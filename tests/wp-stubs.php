@@ -906,7 +906,10 @@ if ( ! function_exists( 'set_transient' ) ) {
      * @return bool True if the value was set.
      */
     function set_transient( string $transient, $value, int $expiration = 0 ): bool { // NOSONAR
-        global $bpi_test_transients;
+        global $bpi_test_transients, $bpi_test_set_transient_fails;
+        if ( ! empty( $bpi_test_set_transient_fails ) ) {
+            return false;
+        }
         $bpi_test_transients[ $transient ] = array(
             'value'      => $value,
             'expiration' => $expiration,
@@ -1022,6 +1025,59 @@ if ( ! function_exists( 'size_format' ) ) {
     }
 }
 
+
+if ( ! defined( 'DAY_IN_SECONDS' ) ) {
+    define( 'DAY_IN_SECONDS', 86400 );
+}
+
+if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
+    function wp_using_ext_object_cache(): bool { // NOSONAR
+        global $bpi_test_ext_object_cache;
+        return ! empty( $bpi_test_ext_object_cache );
+    }
+}
+
+if ( ! function_exists( 'wp_cache_set' ) ) {
+    function wp_cache_set( $key, $data, $group = '', $expire = 0 ): bool { // NOSONAR
+        global $bpi_test_cache;
+        if ( ! isset( $bpi_test_cache ) ) $bpi_test_cache = array();
+        $bpi_test_cache[ $group . ':' . $key ] = $data;
+        return true;
+    }
+}
+
+if ( ! class_exists( 'WP_Upgrader' ) ) {
+    /**
+     * Stub of core's database lock helpers.
+     */
+    class WP_Upgrader { // NOSONAR
+        public static function create_lock( $lock_name, $release_timeout = null ) {
+            global $bpi_test_db_locks;
+            if ( ! isset( $bpi_test_db_locks ) ) $bpi_test_db_locks = array();
+            if ( isset( $bpi_test_db_locks[ $lock_name ] ) ) return false;
+            $bpi_test_db_locks[ $lock_name ] = true;
+            return true;
+        }
+        public static function release_lock( $lock_name ) {
+            global $bpi_test_db_locks;
+            unset( $bpi_test_db_locks[ $lock_name ] );
+            return true;
+        }
+    }
+}
+
+if ( ! function_exists( 'wp_delete_file' ) ) {
+    /**
+     * Stub for wp_delete_file().
+     *
+     * @param string $file Path to the file to delete.
+     */
+    function wp_delete_file( $file ): void { // NOSONAR
+        if ( is_string( $file ) && ( is_file( $file ) || is_link( $file ) ) ) {
+            @unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors, WordPress.WP.AlternativeFunctions.unlink_unlink
+        }
+    }
+}
 
 if ( ! function_exists( 'wp_upload_dir' ) ) {
     /**
@@ -1578,11 +1634,15 @@ if ( ! class_exists( 'WP_CLI' ) ) {
          * Log an error message.
          *
          * @param string $message Message to log.
-         * @param bool   $exit    Whether to exit (ignored in tests).
+         * @param bool   $exit    Whether to exit. Like WP-CLI, an exiting error ends the
+         *                        process with code 1, so a later halt() never runs.
          */
         public static function error( string $message, bool $exit = true ): void { // NOSONAR
-            global $bpi_test_cli_log;
-            $bpi_test_cli_log[] = array( 'type' => 'error', 'message' => $message );
+            global $bpi_test_cli_log, $bpi_test_cli_halt_code;
+            $bpi_test_cli_log[] = array( 'type' => 'error', 'message' => $message, 'exit' => $exit );
+            if ( $exit ) {
+                $bpi_test_cli_halt_code = 1;
+            }
         }
 
         /**
@@ -1601,7 +1661,11 @@ if ( ! class_exists( 'WP_CLI' ) ) {
          * @param int $code Exit code.
          */
         public static function halt( int $code ): void {
-            global $bpi_test_cli_halt_code;
+            global $bpi_test_cli_halt_code, $bpi_test_cli_log;
+            $last = end( $bpi_test_cli_log );
+            if ( is_array( $last ) && 'error' === $last['type'] && ! empty( $last['exit'] ) ) {
+                return; // The process already exited inside WP_CLI::error().
+            }
             $bpi_test_cli_halt_code = $code;
         }
     }
