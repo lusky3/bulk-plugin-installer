@@ -1144,6 +1144,7 @@ class BPIPluginProcessor {
         }
 
         $clean = array();
+        $seen  = array();
         foreach ( $selected as $p ) {
             $p = is_array( $p ) ? $p : array();
             $sanitized = array(
@@ -1182,7 +1183,12 @@ class BPIPluginProcessor {
                 $sanitized['plugin_file'] = $slug . '/' . $slug . '.php';
             }
 
-            $clean[] = $sanitized;
+            // One entry per slug: a repeated slug would collapse the selection-to-result match.
+            if ( '' !== $slug && isset( $seen[ $slug ] ) ) {
+                continue;
+            }
+            $seen[ $slug ] = true;
+            $clean[]       = $sanitized;
         }
 
         return $clean;

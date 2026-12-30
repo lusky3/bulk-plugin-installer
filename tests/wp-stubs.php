@@ -1030,6 +1030,42 @@ if ( ! defined( 'DAY_IN_SECONDS' ) ) {
     define( 'DAY_IN_SECONDS', 86400 );
 }
 
+if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
+    function wp_using_ext_object_cache(): bool { // NOSONAR
+        global $bpi_test_ext_object_cache;
+        return ! empty( $bpi_test_ext_object_cache );
+    }
+}
+
+if ( ! function_exists( 'wp_cache_set' ) ) {
+    function wp_cache_set( $key, $data, $group = '', $expire = 0 ): bool { // NOSONAR
+        global $bpi_test_cache;
+        if ( ! isset( $bpi_test_cache ) ) $bpi_test_cache = array();
+        $bpi_test_cache[ $group . ':' . $key ] = $data;
+        return true;
+    }
+}
+
+if ( ! class_exists( 'WP_Upgrader' ) ) {
+    /**
+     * Stub of core's database lock helpers.
+     */
+    class WP_Upgrader { // NOSONAR
+        public static function create_lock( $lock_name, $release_timeout = null ) {
+            global $bpi_test_db_locks;
+            if ( ! isset( $bpi_test_db_locks ) ) $bpi_test_db_locks = array();
+            if ( isset( $bpi_test_db_locks[ $lock_name ] ) ) return false;
+            $bpi_test_db_locks[ $lock_name ] = true;
+            return true;
+        }
+        public static function release_lock( $lock_name ) {
+            global $bpi_test_db_locks;
+            unset( $bpi_test_db_locks[ $lock_name ] );
+            return true;
+        }
+    }
+}
+
 if ( ! function_exists( 'wp_delete_file' ) ) {
     /**
      * Stub for wp_delete_file().

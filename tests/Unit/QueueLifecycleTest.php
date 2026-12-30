@@ -31,6 +31,9 @@ class LifecycleTestableProcessor extends BPIPluginProcessor {
         if ( null !== $this->onUpgrade ) {
             ( $this->onUpgrade )();
         }
+        if ( ! is_file( $file_path ) ) {
+            return new \WP_Error( 'missing_zip', 'Could not access the package.' );
+        }
         $slug = explode( '/', $plugin_file )[0];
         return $this->outcomes[ $slug ] ?? true;
     }
@@ -77,9 +80,10 @@ class QueueLifecycleTest extends TestCase {
     }
 
     protected function tearDown(): void {
-        global $bpi_test_set_transient_fails, $bpi_test_cache;
+        global $bpi_test_set_transient_fails, $bpi_test_db_locks, $bpi_test_cache;
         $bpi_test_set_transient_fails = false;
-        unset( $bpi_test_cache['bpi:bpi_queue_lock_1'] );
+        $bpi_test_db_locks            = array();
+        $bpi_test_cache               = array();
         foreach ( (array) glob( $this->tmpDir . '*.zip' ) as $file ) {
             unlink( $file );
         }
@@ -341,7 +345,7 @@ class QueueLifecycleTest extends TestCase {
         $this->assertFileExists( $a );
     }
 
-    public function test_finished_batch_keeps_a_newer_upload_of_the_same_slug(): void {
+    public function test_zip_replaced_during_a_batch_fails_that_plugin_and_keeps_the_new_upload(): void {
         global $bpi_test_json_responses;
         $old = $this->makeZip( 'same-old.zip' );
         $new = $this->makeZip( 'same-new.zip' );
@@ -356,7 +360,8 @@ class QueueLifecycleTest extends TestCase {
         };
         $processor->handleAjaxProcess();
 
-        $this->assertSame( 'success', $bpi_test_json_responses[0]['data']['results'][0]['status'] );
+        // The batch no longer has its ZIP: it fails cleanly and the newer upload stays queued for a retry.
+        $this->assertSame( 'failed', $bpi_test_json_responses[0]['data']['results'][0]['status'] );
         $this->assertTrue( $this->queue->hasDuplicate( 'same' ) );
         $this->assertFileExists( $new );
         $this->assertFileDoesNotExist( $old );
@@ -394,18 +399,88 @@ class QueueLifecycleTest extends TestCase {
     }
 
     public function test_processed_zip_is_kept_when_the_queue_lock_times_out(): void {
-        global $bpi_test_cache;
+        global $bpi_test_db_locks;
         $zip = $this->makeZip( 'lock-1.zip' );
         $this->enqueue( 'lock', $zip );
 
         $_POST['_wpnonce']         = 'valid';
         $_POST['selected_plugins'] = $this->selection( array( 'lock' ), array( 'lock' => $zip ) );
-        $bpi_test_cache['bpi:bpi_queue_lock_1'] = 1; // Another request holds the lock.
-        $this->processor()->handleAjaxProcess();
-        unset( $bpi_test_cache['bpi:bpi_queue_lock_1'] );
+        $processor = $this->processor();
+        $queue     = new BPIQueueManager();
+        $queue->setLockWait( 1, 1000 );
+        $processor->setQueueManager( $queue );
+        $bpi_test_db_locks['bpi_queue_1'] = true; // Another request holds the lock.
+        $processor->handleAjaxProcess();
+        unset( $bpi_test_db_locks['bpi_queue_1'] );
 
         $this->assertTrue( $this->queue->hasDuplicate( 'lock' ) );
         $this->assertFileExists( $zip );
+    }
+
+    public function test_held_lock_blocks_a_second_queue_manager(): void {
+        global $bpi_test_db_locks;
+        $zip = $this->makeZip( 'held-1.zip' );
+        $bpi_test_db_locks['bpi_queue_1'] = true;
+
+        $other = new BPIQueueManager();
+        $other->setLockWait( 1, 1000 );
+
+        $this->assertFalse( $other->add( $zip, array( 'slug' => 'held' ) ) );
+        $this->assertFalse( $other->remove( 'held' ) );
+        $this->assertSame( 0, $this->queue->getCount() );
+
+        unset( $bpi_test_db_locks['bpi_queue_1'] );
+        $this->assertTrue( $other->add( $zip, array( 'slug' => 'held' ) ) );
+        $this->assertArrayNotHasKey( 'bpi_queue_1', $bpi_test_db_locks, 'The lock is released after add().' );
+    }
+
+    public function test_cached_queue_is_dropped_once_the_lock_is_held(): void {
+        global $bpi_test_cache;
+        $key = '_transient_bpi_queue_1';
+        $bpi_test_cache = array(
+            'options:' . $key                       => 'stale',
+            'options:_transient_timeout_bpi_queue_1' => 'stale',
+            'options:notoptions'                    => array( $key => true, 'other' => true ),
+        );
+
+        $this->enqueue( 'fresh', $this->makeZip( 'fresh-1.zip' ) );
+
+        $this->assertArrayNotHasKey( 'options:' . $key, $bpi_test_cache );
+        $this->assertArrayNotHasKey( 'options:_transient_timeout_bpi_queue_1', $bpi_test_cache );
+        $this->assertSame( array( 'other' => true ), $bpi_test_cache['options:notoptions'] );
+    }
+
+    public function test_clear_takes_and_releases_the_lock(): void {
+        global $bpi_test_db_locks;
+        $zip = $this->makeZip( 'clr-1.zip' );
+        $this->enqueue( 'clr', $zip );
+
+        $bpi_test_db_locks['bpi_queue_1'] = true;
+        $this->queue->setLockWait( 1, 1000 );
+        $this->queue->clear();
+        $this->assertFileExists( $zip, 'A held lock stops clear().' );
+
+        unset( $bpi_test_db_locks['bpi_queue_1'] );
+        $this->queue->clear();
+        $this->assertFileDoesNotExist( $zip );
+        $this->assertArrayNotHasKey( 'bpi_queue_1', $bpi_test_db_locks );
+    }
+
+    public function test_repeated_slugs_in_a_selection_keep_only_the_first(): void {
+        global $bpi_test_json_responses;
+        $a = $this->makeZip( 'dup-a.zip' );
+        $b = $this->makeZip( 'dup-b.zip' );
+        $this->enqueue( 'dup', $a );
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['dry_run']          = '1';
+        $_POST['selected_plugins'] = array_merge(
+            $this->selection( array( 'dup' ), array( 'dup' => $a ) ),
+            $this->selection( array( 'dup' ), array( 'dup' => $b ) )
+        );
+        $this->processor()->handleAjaxProcess();
+
+        $this->assertCount( 1, $bpi_test_json_responses[0]['data']['results'] );
     }
 
     public function test_queue_path_through_a_symlink_still_matches_the_processed_zip(): void {

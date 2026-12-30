@@ -66,31 +66,93 @@ class BPIQueueManager {
     }
 
     /**
-     * Acquire an atomic lock for queue operations.
+     * Lock polling: number of attempts and pause between them in microseconds.
      *
-     * Uses wp_cache_add() which is atomic — returns false if key already exists.
+     * Many files can be uploaded in parallel and wait for each other, so the
+     * total wait is about ten seconds.
      *
-     * @return bool True if lock acquired, false on timeout.
+     * @var int[]
+     */
+    private array $lockWait = array( 50, 200000 );
+
+    /**
+     * Change how long acquireLock() waits (used by tests).
+     *
+     * @since 1.0.7
+     *
+     * @param int $tries  Number of attempts after the first.
+     * @param int $micros Pause between attempts in microseconds.
+     */
+    public function setLockWait( int $tries, int $micros ): void {
+        $this->lockWait = array( $tries, $micros );
+    }
+
+    /**
+     * Name of the database lock for the current user's queue.
+     *
+     * @return string Lock name.
+     */
+    private function getLockName(): string {
+        return 'bpi_queue_' . get_current_user_id();
+    }
+
+    /**
+     * Acquire a lock for queue changes that holds across requests.
+     *
+     * Uses core's database-backed upgrader lock, so it works without a persistent
+     * object cache. Once held, cached copies of the queue transient are dropped so
+     * the read that follows sees what other requests saved.
+     *
+     * @return bool True if the lock was acquired, false on timeout.
      */
     private function acquireLock(): bool {
-        $lock_key = 'bpi_queue_lock_' . get_current_user_id();
-        if ( wp_cache_add( $lock_key, 1, 'bpi', 10 ) ) {
-            return true;
+        if ( ! class_exists( 'WP_Upgrader' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/class-wp-upgrader.php'; // phpcs:ignore PHPMD -- WordPress core file, no namespace available.
         }
-        for ( $i = 0; $i < 5; $i++ ) {
-            usleep( 200000 );
-            if ( wp_cache_add( $lock_key, 1, 'bpi', 10 ) ) { // @phpstan-ignore if.alwaysFalse
+        list( $tries, $micros ) = $this->lockWait;
+        for ( $i = 0; $i <= $tries; $i++ ) {
+            if ( \WP_Upgrader::create_lock( $this->getLockName(), 15 ) ) {
+                $this->dropCachedQueue();
                 return true;
+            }
+            if ( $i < $tries ) {
+                usleep( $micros );
             }
         }
         return false;
     }
 
     /**
+     * Drop the cached copy of the queue transient.
+     *
+     * Without a persistent object cache WordPress keeps option values in the
+     * request cache, so a queue read earlier in this request (for example by
+     * hasDuplicate()) can be stale once the lock is held.
+     */
+    private function dropCachedQueue(): void {
+        $this->cache = null;
+        if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
+            return;
+        }
+        $key  = $this->getTransientKey();
+        $keys = array( '_transient_' . $key, '_transient_timeout_' . $key );
+        foreach ( $keys as $option ) {
+            wp_cache_delete( $option, 'options' );
+        }
+        $notoptions = wp_cache_get( 'notoptions', 'options' );
+        if ( is_array( $notoptions ) ) {
+            foreach ( $keys as $option ) {
+                unset( $notoptions[ $option ] );
+            }
+            wp_cache_set( 'notoptions', $notoptions, 'options' );
+        }
+    }
+
+    /**
      * Release the queue lock.
      */
     private function releaseLock(): void {
-        wp_cache_delete( 'bpi_queue_lock_' . get_current_user_id(), 'bpi' );
+        \WP_Upgrader::release_lock( $this->getLockName() );
     }
 
     /**
@@ -465,6 +527,9 @@ class BPIQueueManager {
      * @since 1.0.0
      */
     public function clear(): void {
+        if ( ! $this->acquireLock() ) {
+            return;
+        }
         $files = array();
         foreach ( $this->getAll() as $item ) {
             $files[] = (string) ( $item['file_path'] ?? '' );
@@ -477,6 +542,7 @@ class BPIQueueManager {
                 self::deleteQueuedZip( $file );
             }
         }
+        $this->releaseLock();
     }
 
     /**
