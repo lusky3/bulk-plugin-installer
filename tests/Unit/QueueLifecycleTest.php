@@ -74,18 +74,19 @@ class QueueLifecycleTest extends TestCase {
 
         $this->tmpDir = BPIQueueManager::ensureProtectedTempDir();
         foreach ( (array) glob( $this->tmpDir . '*.zip' ) as $file ) {
-            unlink( $file );
+            wp_delete_file( $file );
         }
         $this->queue = new BPIQueueManager();
     }
 
     protected function tearDown(): void {
-        global $bpi_test_set_transient_fails, $bpi_test_db_locks, $bpi_test_cache;
+        global $bpi_test_set_transient_fails, $bpi_test_db_locks, $bpi_test_cache, $bpi_test_ext_object_cache;
+        $bpi_test_ext_object_cache    = false;
         $bpi_test_set_transient_fails = false;
         $bpi_test_db_locks            = array();
         $bpi_test_cache               = array();
         foreach ( (array) glob( $this->tmpDir . '*.zip' ) as $file ) {
-            unlink( $file );
+            wp_delete_file( $file );
         }
         unset( $_POST['_wpnonce'], $_POST['selected_plugins'], $_POST['dry_run'] );
     }
@@ -165,7 +166,7 @@ class QueueLifecycleTest extends TestCase {
         // A traversal path that resolves outside the folder is refused as well.
         $this->assertFalse( BPIQueueManager::deleteQueuedZip( $this->tmpDir . '../' . basename( $outside ) ) );
         $this->assertFileExists( $outside );
-        unlink( $outside );
+        wp_delete_file( $outside );
     }
 
     // -- Protected folder and abandoned ZIPs -------------------------
@@ -492,7 +493,7 @@ class QueueLifecycleTest extends TestCase {
         $_POST['_wpnonce']         = 'valid';
         $_POST['selected_plugins'] = $this->selection( array( 'link' ), array( 'link' => $zip ) ); // realpath form.
         $this->processor()->handleAjaxProcess();
-        unlink( $link );
+        wp_delete_file( $link );
 
         $this->assertFalse( $this->queue->hasDuplicate( 'link' ) );
         $this->assertFileDoesNotExist( $zip );
@@ -505,5 +506,58 @@ class QueueLifecycleTest extends TestCase {
         $this->assertLessThanOrEqual( 255, strlen( basename( $path ) ) );
         $this->assertMatchesRegularExpression( '/-[0-9a-f]{32}\\.zip$/', $path );
         $this->assertStringStartsWith( $this->tmpDir, $path );
+    }
+
+    public function test_external_object_cache_does_not_hide_an_entry_saved_by_another_request(): void {
+        global $bpi_test_ext_object_cache, $bpi_test_cache, $bpi_test_transients;
+        $bpi_test_ext_object_cache = true;
+        $a = $this->makeZip( 'ext-a.zip' );
+        $this->enqueue( 'a', $a );
+
+        // This request reads the queue early (as hasDuplicate() does)...
+        $this->assertFalse( $this->queue->hasDuplicate( 'b' ) );
+        // ...then another request saves entry B to the shared cache.
+        $fresh = $bpi_test_transients['bpi_queue_1']['value'];
+        $fresh[] = array( 'slug' => 'b', 'file_path' => $this->makeZip( 'ext-b.zip' ), 'added_at' => 'x' );
+        $bpi_test_cache['transient:bpi_queue_1'] = $fresh;
+
+        $this->queue->add( $this->makeZip( 'ext-c.zip' ), array( 'slug' => 'c' ) );
+        $bpi_test_ext_object_cache = false;
+
+        $slugs = array_column( $bpi_test_transients['bpi_queue_1']['value'], 'slug' );
+        sort( $slugs );
+        $this->assertSame( array( 'a', 'b', 'c' ), $slugs );
+    }
+
+    public function test_remove_under_an_external_cache_works_from_the_fresh_queue(): void {
+        global $bpi_test_ext_object_cache, $bpi_test_cache, $bpi_test_transients;
+        $bpi_test_ext_object_cache = true;
+        $a = $this->makeZip( 'ext2-a.zip' );
+        $b = $this->makeZip( 'ext2-b.zip' );
+        $this->enqueue( 'a', $a );
+        $this->queue->hasDuplicate( 'a' );
+        $fresh = $bpi_test_transients['bpi_queue_1']['value'];
+        $fresh[] = array( 'slug' => 'b', 'file_path' => $b, 'added_at' => 'x' );
+        $bpi_test_cache['transient:bpi_queue_1'] = $fresh;
+
+        $this->assertTrue( $this->queue->remove( 'a' ) );
+        $bpi_test_ext_object_cache = false;
+
+        $this->assertSame( array( 'b' ), array_column( $bpi_test_transients['bpi_queue_1']['value'], 'slug' ) );
+        $this->assertFileExists( $b );
+        $this->assertFileDoesNotExist( $a );
+    }
+
+    public function test_foreign_zip_is_not_deleted_by_a_batch(): void {
+        $mine    = $this->makeZip( 'mine-1.zip' );
+        $foreign = $this->makeZip( 'foreign-1.zip' ); // Not named by this user's queue.
+        $this->enqueue( 'mine', $mine );
+
+        $_POST['_wpnonce']         = 'valid';
+        $_POST['selected_plugins'] = $this->selection( array( 'foreign' ), array( 'foreign' => $foreign ) );
+        $this->processor()->handleAjaxProcess();
+
+        $this->assertFileExists( $foreign );
+        $this->assertFileExists( $mine );
     }
 }

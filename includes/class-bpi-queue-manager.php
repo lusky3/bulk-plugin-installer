@@ -76,6 +76,13 @@ class BPIQueueManager {
     private array $lockWait = array( 50, 200000 );
 
     /**
+     * Whether this instance currently holds the queue lock.
+     *
+     * @var bool
+     */
+    private bool $lockHeld = false;
+
+    /**
      * Change how long acquireLock() waits (used by tests).
      *
      * @since 1.0.7
@@ -112,6 +119,7 @@ class BPIQueueManager {
         list( $tries, $micros ) = $this->lockWait;
         for ( $i = 0; $i <= $tries; $i++ ) {
             if ( \WP_Upgrader::create_lock( $this->getLockName(), 15 ) ) {
+                $this->lockHeld = true;
                 $this->dropCachedQueue();
                 return true;
             }
@@ -123,6 +131,15 @@ class BPIQueueManager {
     }
 
     /**
+     * Whether a persistent object cache stores transients.
+     *
+     * @return bool True with an external object cache.
+     */
+    private function usesExternalCache(): bool {
+        return function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache();
+    }
+
+    /**
      * Drop the cached copy of the queue transient.
      *
      * Without a persistent object cache WordPress keeps option values in the
@@ -131,8 +148,8 @@ class BPIQueueManager {
      */
     private function dropCachedQueue(): void {
         $this->cache = null;
-        if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache() ) {
-            return;
+        if ( $this->usesExternalCache() ) {
+            return; // getAll() forces a fresh read from the shared cache while the lock is held.
         }
         $key  = $this->getTransientKey();
         $keys = array( '_transient_' . $key, '_transient_timeout_' . $key );
@@ -152,6 +169,7 @@ class BPIQueueManager {
      * Release the queue lock.
      */
     private function releaseLock(): void {
+        $this->lockHeld = false;
         \WP_Upgrader::release_lock( $this->getLockName() );
     }
 
@@ -403,22 +421,6 @@ class BPIQueueManager {
     }
 
     /**
-     * Check whether the current user's queue still names a ZIP.
-     *
-     * @param string $file_path Path to the ZIP.
-     * @return bool True if a queue entry points at it.
-     */
-    private function queueNamesZip( string $file_path ): bool {
-        $this->cache = null;
-        foreach ( $this->getAll() as $item ) {
-            if ( self::isSamePath( (string) ( $item['file_path'] ?? '' ), $file_path ) ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
      * Remove a plugin from the queue by slug.
      *
      * The entry's ZIP is deleted too, when it lives inside `bpi-tmp`, and only
@@ -482,24 +484,10 @@ class BPIQueueManager {
         foreach ( $results as $result ) {
             $slug = (string) ( $result['slug'] ?? '' );
             if ( 'success' === ( $result['status'] ?? '' ) && '' !== $slug ) {
-                $this->removeProcessedEntry( $slug, (string) ( $files[ $slug ] ?? '' ) );
+                // Only remove() deletes a ZIP, and only for an entry it just dropped; anything left is purged later.
+                // Drops the entry only if it still names the processed ZIP; a newer upload stays queued.
+                $this->remove( $slug, (string) ( $files[ $slug ] ?? '' ) );
             }
-        }
-    }
-
-    /**
-     * Drop one processed plugin's entry and ZIP, without ever deleting a ZIP the queue still names.
-     *
-     * @param string $slug Plugin slug.
-     * @param string $file Processed ZIP path.
-     */
-    private function removeProcessedEntry( string $slug, string $file ): void {
-        // Drops the entry only if it still names the processed ZIP; a newer upload stays queued.
-        if ( $this->remove( $slug, $file ) ) {
-            return;
-        }
-        if ( '' !== $file && ! $this->queueNamesZip( $file ) ) {
-            self::deleteQueuedZip( $file );
         }
     }
 
@@ -515,7 +503,12 @@ class BPIQueueManager {
         if ( null !== $this->cache && $this->cacheUserId === $user_id ) {
             return $this->cache;
         }
-        $queue = get_transient( $this->getTransientKey() );
+        if ( $this->lockHeld && $this->usesExternalCache() ) {
+            // A request-local copy can predate the lock; force a read from the shared cache.
+            $queue = wp_cache_get( $this->getTransientKey(), 'transient', true );
+        } else {
+            $queue = get_transient( $this->getTransientKey() );
+        }
         $this->cache = is_array( $queue ) ? $queue : array();
         $this->cacheUserId = $user_id;
         return $this->cache;

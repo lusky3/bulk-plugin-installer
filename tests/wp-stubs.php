@@ -1073,8 +1073,8 @@ if ( ! function_exists( 'wp_delete_file' ) ) {
      * @param string $file Path to the file to delete.
      */
     function wp_delete_file( $file ): void { // NOSONAR
-        if ( is_string( $file ) && is_file( $file ) ) {
-            unlink( $file );
+        if ( is_string( $file ) && ( is_file( $file ) || is_link( $file ) ) ) {
+            @unlink( $file ); // phpcs:ignore WordPress.PHP.NoSilencedErrors, WordPress.WP.AlternativeFunctions.unlink_unlink
         }
     }
 }
