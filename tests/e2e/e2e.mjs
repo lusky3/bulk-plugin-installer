@@ -69,11 +69,13 @@ async function upload(zip) {
 
 // Mirrors what the admin JS sends: every field of the preview item.
 const tmpDir = path.join(uploads, 'bpi-tmp');
-const queuedZips = (slug) => fs.readdirSync(tmpDir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
+// tmpDir comes from the test-controlled BPI_E2E_UPLOADS mount, never from request data.
+const queuedZips = (slug) => fs.readdirSync(tmpDir) // nosemgrep
+  .filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
 function truncateQueued(slug) {
   const files = queuedZips(slug);
   if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${tmpDir}`);
-  for (const f of files) fs.truncateSync(path.join(tmpDir, f), 40);
+  for (const f of files) fs.truncateSync(path.join(tmpDir, f), 40); // nosemgrep
 }
 
 async function flow(zip, { activate = true, corrupt = false } = {}) {
@@ -218,7 +220,8 @@ const previewItem = async (slug) => (parse((await req(ajax, { method: 'POST', bo
 // 14a. Dry run keeps the queue entry and the ZIP.
 await upload('e2e-life-1.0.0.zip');
 check('queued ZIP has an unguessable name', queuedZips('e2e-life').length === 1 && /^e2e-life-[0-9a-f]{32}\.zip$/.test(queuedZips('e2e-life')[0] || ''), JSON.stringify(queuedZips('e2e-life')));
-check('bpi-tmp has an index.php guard', fs.readdirSync(tmpDir).includes('index.php') && fs.readdirSync(tmpDir).includes('.htaccess'), JSON.stringify(fs.readdirSync(tmpDir)));
+const tmpListing = fs.readdirSync(tmpDir); // nosemgrep
+check('bpi-tmp has an index.php guard', tmpListing.includes('index.php') && tmpListing.includes('.htaccess'), JSON.stringify(tmpListing));
 let item = await previewItem('e2e-life');
 const dry = parse((await req(ajax, { method: 'POST', body: processBody(item, { dry_run: '1' }) })).text);
 check('dry run succeeds', dry.data?.results?.[0]?.is_dry_run === true, JSON.stringify(dry).slice(0, 300));
