@@ -696,6 +696,7 @@ class PluginProcessorPipelineTest extends TestCase {
         $this->assertFalse( $result['activated'] ?? false );
         $this->assertSame( array(), $this->processor->activated );
         $this->assertStringContainsString( 'Activate it from the Plugins screen', implode( ' ', $result['messages'] ) );
+        $this->assertStringContainsString( 'Activate it from the Plugins screen', $result['manual_activation_notice'] );
     }
 
     public function test_update_without_batch_manager_does_not_keep_backup_path(): void {

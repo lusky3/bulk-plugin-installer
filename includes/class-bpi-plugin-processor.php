@@ -1080,11 +1080,13 @@ class BPIPluginProcessor {
         // it here includes the new file next to the old one, which stops PHP with a fatal error
         // when both declare the same function or class. Leave activation to the user.
         if ( 'update' === $action && array() !== $previously_active ) {
-            $result['messages'][] = sprintf(
+            $notice = sprintf(
                 /* translators: %s: plugin name */
                 __( '"%s" was updated and its main file was renamed. Activate it from the Plugins screen.', 'bulk-plugin-installer' ),
                 $result['plugin_name'] ?? ''
             );
+            $result['messages'][]              = $notice;
+            $result['manual_activation_notice'] = $notice;
             return;
         }
 

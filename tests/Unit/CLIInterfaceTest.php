@@ -357,6 +357,21 @@ class CLIInterfaceTest extends TestCase {
         $this->assertSame( 0, $exit_code );
     }
 
+    public function test_success_line_shows_manual_activation_notice(): void {
+        global $bpi_test_cli_log;
+        $method = new \ReflectionMethod( $this->cli, 'logResultLine' );
+        $method->invoke( $this->cli, array(
+            'plugin_name'              => 'Demo',
+            'action'                   => 'update',
+            'status'                   => 'success',
+            'manual_activation_notice' => 'Activate Demo by hand.',
+        ), false );
+
+        $types = array_column( $bpi_test_cli_log, 'type' );
+        $this->assertSame( array( 'success', 'warning' ), $types );
+        $this->assertSame( 'Activate Demo by hand.', $bpi_test_cli_log[1]['message'] );
+    }
+
     public function test_process_with_progress_returns_2_on_all_failure(): void {
         // Create plugins that will fail compatibility checks in dry run.
         $plugins = array(
