@@ -80,7 +80,7 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 == Changelog ==
 
 = 1.0.7 =
-* Fix: Uploaded ZIPs are deleted once their plugin is installed. Unused ones older than a day are deleted at the next upload
+* Fix: Uploaded ZIPs are deleted after installing. Any left over are deleted at a later upload, once they are a day old
 * Fix: Installed plugins no longer stay in the queue
 * Fix: Uploading several ZIPs at once no longer loses some of them
 * Fix: Undoing a new install deactivates the plugin before removing it
@@ -152,7 +152,7 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 == Upgrade Notice ==
 
 = 1.0.7 =
-Safer undo, and uploaded ZIPs no longer stay on the server after installing.
+Safer undo, and uploaded ZIPs are cleaned up after installing.
 
 = 1.0.6 =
 Fixes installing and updating plugins from the browser, which failed for every plugin in 1.0.5.
