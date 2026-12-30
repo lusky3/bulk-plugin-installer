@@ -1143,7 +1143,8 @@ class BPIPluginProcessor {
             $requires_php[ $queued['slug'] ?? '' ] = (string) ( $queued['requires_php'] ?? '' );
         }
 
-        return array_map( function ( $p ) use ( $bpi_tmp, $requires_php ) {
+        $clean = array();
+        foreach ( $selected as $p ) {
             $p = is_array( $p ) ? $p : array();
             $sanitized = array(
                 'slug'              => sanitize_text_field( $p['slug'] ?? '' ),
@@ -1181,8 +1182,10 @@ class BPIPluginProcessor {
                 $sanitized['plugin_file'] = $slug . '/' . $slug . '.php';
             }
 
-            return $sanitized;
-        }, $selected );
+            $clean[] = $sanitized;
+        }
+
+        return $clean;
     }
 
     /**

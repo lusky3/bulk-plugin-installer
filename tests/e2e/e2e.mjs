@@ -68,11 +68,12 @@ async function upload(zip) {
 }
 
 // Mirrors what the admin JS sends: every field of the preview item.
+const tmpDir = path.join(uploads, 'bpi-tmp');
+const queuedZips = (slug) => fs.readdirSync(tmpDir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
 function truncateQueued(slug) {
-  const dir = path.join(uploads, 'bpi-tmp');
-  const files = fs.readdirSync(dir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
-  if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${dir}`);
-  for (const f of files) fs.truncateSync(path.join(dir, f), 40);
+  const files = queuedZips(slug);
+  if (!files.length) throw new Error(`no queued ZIP for ${slug} in ${tmpDir}`);
+  for (const f of files) fs.truncateSync(path.join(tmpDir, f), 40);
 }
 
 async function flow(zip, { activate = true, corrupt = false } = {}) {
@@ -205,8 +206,6 @@ await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_e
 check('expired batch backups are removed by the cleanup cron', !(await backups()).some((b) => b.startsWith('e2e-exp_')), JSON.stringify(await backups()));
 
 // 14. Queue and ZIP lifecycle: successes are cleaned up, failures and dry runs are kept.
-const tmpDir = path.join(uploads, 'bpi-tmp');
-const queuedZips = (slug) => fs.readdirSync(tmpDir).filter((f) => f.startsWith(`${slug}-`) && f.endsWith('.zip'));
 const previewSlugs = async () => (parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_preview', _wpnonce: A.previewNonce }) })).text).data?.plugins || []).map((x) => x.slug);
 const processBody = (item, extra = {}) => {
   const b = new URLSearchParams({ action: 'bpi_process', _wpnonce: A.processNonce, dry_run: '0', ...extra });
@@ -219,7 +218,7 @@ const previewItem = async (slug) => (parse((await req(ajax, { method: 'POST', bo
 // 14a. Dry run keeps the queue entry and the ZIP.
 await upload('e2e-life-1.0.0.zip');
 check('queued ZIP has an unguessable name', queuedZips('e2e-life').length === 1 && /^e2e-life-[0-9a-f]{32}\.zip$/.test(queuedZips('e2e-life')[0] || ''), JSON.stringify(queuedZips('e2e-life')));
-check('bpi-tmp has an index.php guard', fs.existsSync(path.join(tmpDir, 'index.php')) && fs.existsSync(path.join(tmpDir, '.htaccess')), JSON.stringify(fs.readdirSync(tmpDir)));
+check('bpi-tmp has an index.php guard', fs.readdirSync(tmpDir).includes('index.php') && fs.readdirSync(tmpDir).includes('.htaccess'), JSON.stringify(fs.readdirSync(tmpDir)));
 let item = await previewItem('e2e-life');
 const dry = parse((await req(ajax, { method: 'POST', body: processBody(item, { dry_run: '1' }) })).text);
 check('dry run succeeds', dry.data?.results?.[0]?.is_dry_run === true, JSON.stringify(dry).slice(0, 300));

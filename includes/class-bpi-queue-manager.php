@@ -318,6 +318,29 @@ class BPIQueueManager {
     }
 
     /**
+     * Split a queue into the entries to keep and the ZIP paths of the entries to remove.
+     *
+     * @param array  $queue    Queue items.
+     * @param string $slug     Slug to remove.
+     * @param string $only_zip Optional ZIP the entry must still name.
+     * @return array Two lists: kept items, then removed ZIP paths.
+     */
+    private static function partitionQueue( array $queue, string $slug, string $only_zip ): array {
+        $kept    = array();
+        $removed = array();
+        foreach ( $queue as $item ) {
+            $file     = (string) ( $item['file_path'] ?? '' );
+            $is_match = $item['slug'] === $slug && ( '' === $only_zip || self::isSamePath( $file, $only_zip ) );
+            if ( $is_match ) {
+                $removed[] = $file;
+            } else {
+                $kept[] = $item;
+            }
+        }
+        return array( $kept, $removed );
+    }
+
+    /**
      * Check whether the current user's queue still names a ZIP.
      *
      * @param string $file_path Path to the ZIP.
@@ -355,17 +378,7 @@ class BPIQueueManager {
         $queue    = $this->getAll();
         $original = count( $queue );
 
-        $removed_files = array();
-        $kept          = array();
-        foreach ( $queue as $item ) {
-            $is_match = $item['slug'] === $slug
-                && ( '' === $only_zip || self::isSamePath( (string) ( $item['file_path'] ?? '' ), $only_zip ) );
-            if ( $is_match ) {
-                $removed_files[] = (string) ( $item['file_path'] ?? '' );
-            } else {
-                $kept[] = $item;
-            }
-        }
+        list( $kept, $removed_files ) = self::partitionQueue( $queue, $slug, $only_zip );
 
         if ( count( $kept ) === $original ) {
             $this->releaseLock();
@@ -403,24 +416,28 @@ class BPIQueueManager {
         if ( $dry_run ) {
             return;
         }
-        $files = array();
-        foreach ( $selected as $plugin ) {
-            $files[ $plugin['slug'] ?? '' ] = (string) ( $plugin['file_path'] ?? '' );
-        }
+        $files = array_column( $selected, 'file_path', 'slug' );
         foreach ( $results as $result ) {
             $slug = (string) ( $result['slug'] ?? '' );
-            if ( 'success' !== ( $result['status'] ?? '' ) || '' === $slug ) {
-                continue;
+            if ( 'success' === ( $result['status'] ?? '' ) && '' !== $slug ) {
+                $this->removeProcessedEntry( $slug, (string) ( $files[ $slug ] ?? '' ) );
             }
-            $file = $files[ $slug ] ?? '';
-            // Drops the entry only if it still names the processed ZIP; a newer upload stays queued.
-            if ( $this->remove( $slug, $file ) ) {
-                continue;
-            }
-            // Never delete a ZIP the queue still names (failed write, lock timeout).
-            if ( '' !== $file && ! $this->queueNamesZip( $file ) ) {
-                self::deleteQueuedZip( $file );
-            }
+        }
+    }
+
+    /**
+     * Drop one processed plugin's entry and ZIP, without ever deleting a ZIP the queue still names.
+     *
+     * @param string $slug Plugin slug.
+     * @param string $file Processed ZIP path.
+     */
+    private function removeProcessedEntry( string $slug, string $file ): void {
+        // Drops the entry only if it still names the processed ZIP; a newer upload stays queued.
+        if ( $this->remove( $slug, $file ) ) {
+            return;
+        }
+        if ( '' !== $file && ! $this->queueNamesZip( $file ) ) {
+            self::deleteQueuedZip( $file );
         }
     }
 
