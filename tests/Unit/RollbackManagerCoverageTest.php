@@ -22,6 +22,7 @@ class ControllableRollbackManager extends BPIRollbackManager {
     public bool $copyDirResult = true;
     public bool $deleteDirResult = true;
     public bool $renameResult = true;
+    public bool $writableResult = true;
     public array $renames = array();
     public array $existingDirs = array();
     private string $backupBase;
@@ -51,6 +52,10 @@ class ControllableRollbackManager extends BPIRollbackManager {
 
     protected function deleteDir( string $path ): bool {
         return $this->deleteDirResult;
+    }
+
+    protected function isWritableDir( string $path ): bool {
+        return $this->writableResult;
     }
 
     protected function renameDir( string $from, string $to ): bool {
@@ -127,6 +132,18 @@ class RollbackManagerCoverageTest extends TestCase {
 
         $this->assertInstanceOf( \WP_Error::class, $result );
         $this->assertSame( 'restore_delete_failed', $result->get_error_code() );
+    }
+
+    public function test_restore_backup_fails_before_copying_when_plugin_dir_is_not_writable(): void {
+        $backup_path = '/fake/backup';
+        $plugin_dir  = '/fake/plugin';
+        $this->manager->existingDirs   = array( $backup_path, $plugin_dir );
+        $this->manager->writableResult = false;
+
+        $result = $this->manager->restoreBackup( $backup_path, $plugin_dir );
+
+        $this->assertSame( 'restore_delete_failed', $result->get_error_code() );
+        $this->assertSame( array(), $this->manager->renames );
     }
 
     public function test_restore_backup_keeps_current_plugin_when_copy_fails(): void {

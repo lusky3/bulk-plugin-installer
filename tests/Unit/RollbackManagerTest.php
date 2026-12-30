@@ -360,6 +360,27 @@ class RollbackManagerTest extends TestCase {
     }
 
     /**
+     * Test that an unreadable subfolder in a backup is a failed restore, not an exception.
+     */
+    public function test_restore_backup_returns_error_for_unreadable_backup_subfolder(): void {
+        if ( function_exists( 'posix_geteuid' ) && 0 === posix_geteuid() ) {
+            $this->markTestSkipped( 'Permissions are not enforced for root.' );
+        }
+        $plugin_dir = $this->tmpDir . DIRECTORY_SEPARATOR . 'keep-plugin';
+        $this->createPluginDir( $plugin_dir, array( 'main.php' => 'current' ) );
+        $backup = $this->tmpDir . DIRECTORY_SEPARATOR . 'bad-backup';
+        $this->createPluginDir( $backup, array( 'main.php' => 'v1', 'sub/a.php' => 'x' ) );
+        chmod( $backup . '/sub', 0000 );
+
+        $result = $this->manager->restoreBackup( $backup, $plugin_dir );
+
+        chmod( $backup . '/sub', 0755 );
+        $this->assertInstanceOf( \WP_Error::class, $result );
+        $this->assertSame( 'current', file_get_contents( $plugin_dir . '/main.php' ) );
+        $this->assertSame( array( '.', '..', 'bad-backup', 'keep-plugin' ), scandir( $this->tmpDir ) );
+    }
+
+    /**
      * Test that a successful restore leaves no temporary folders next to the plugin.
      */
     public function test_restore_backup_leaves_no_temporary_folders(): void {

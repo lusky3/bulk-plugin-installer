@@ -131,6 +131,11 @@ class BPIRollbackManager {
      * @return bool|\WP_Error True on success, WP_Error on failure.
      */
     private function performRestore( string $backup_path, string $plugin_dir ): bool|\WP_Error {
+        // A folder that cannot be emptied cannot be swapped out cleanly: fail before touching anything.
+        if ( $this->dirExists( $plugin_dir ) && ! $this->isWritableDir( $plugin_dir ) ) {
+            return $this->removeCurrentFailedError( $plugin_dir );
+        }
+
         $suffix = wp_generate_password( 6, false );
         $temp   = $plugin_dir . '.bpi-restore-' . $suffix;
 
@@ -147,14 +152,7 @@ class BPIRollbackManager {
             $old = $plugin_dir . '.bpi-old-' . $suffix;
             if ( ! $this->renameDir( $plugin_dir, $old ) ) {
                 $this->discardDir( $temp );
-                return new \WP_Error(
-                    'restore_delete_failed',
-                    sprintf(
-                        /* translators: %s: plugin directory path */
-                        __( 'Failed to remove current plugin directory "%s" during restore.', 'bulk-plugin-installer' ),
-                        $plugin_dir
-                    )
-                );
+                return $this->removeCurrentFailedError( $plugin_dir );
             }
         }
 
@@ -172,6 +170,23 @@ class BPIRollbackManager {
         $this->discardDir( $old );
 
         return true;
+    }
+
+    /**
+     * Error for a plugin folder that could not be moved out of the way.
+     *
+     * @param string $plugin_dir Plugin directory path.
+     * @return \WP_Error The error.
+     */
+    private function removeCurrentFailedError( string $plugin_dir ): \WP_Error {
+        return new \WP_Error(
+            'restore_delete_failed',
+            sprintf(
+                /* translators: %s: plugin directory path */
+                __( 'Failed to remove current plugin directory "%s" during restore.', 'bulk-plugin-installer' ),
+                $plugin_dir
+            )
+        );
     }
 
     /**
@@ -313,30 +328,57 @@ class BPIRollbackManager {
      * @since 1.0.7
      */
     protected function deactivateFolderPlugins( string $slug ): void {
-        $prefix = $slug . '/';
-        $files  = array();
-
-        $site = (array) get_option( 'active_plugins', array() );
-        foreach ( $site as $file ) {
-            if ( is_string( $file ) && str_starts_with( $file, $prefix ) ) {
-                $files[] = $file;
-            }
+        $files = $this->activeFolderFiles( $slug . '/' );
+        if ( array() !== $files ) {
+            $this->callDeactivatePlugins( $files );
         }
+    }
+
+    /**
+     * Active plugin files (site-active and network-active) whose path starts with a prefix.
+     *
+     * @param string $prefix Folder prefix, such as `my-plugin/`.
+     * @return string[] Plugin files relative to the plugins directory.
+     *
+     * @since 1.0.7
+     */
+    private function activeFolderFiles( string $prefix ): array {
+        $files = $this->filterByPrefix( (array) get_option( 'active_plugins', array() ), $prefix );
 
         if ( function_exists( 'is_multisite' ) && is_multisite() ) {
             $network = (array) get_site_option( 'active_sitewide_plugins', array() );
-            foreach ( array_keys( $network ) as $file ) {
-                if ( is_string( $file ) && str_starts_with( $file, $prefix ) ) {
-                    $files[] = $file;
-                }
-            }
+            $files   = array_merge( $files, $this->filterByPrefix( array_keys( $network ), $prefix ) );
         }
 
-        $files = array_values( array_unique( $files ) );
-        if ( array() === $files ) {
-            return;
-        }
+        return array_values( array_unique( $files ) );
+    }
 
+    /**
+     * Keep the string entries that start with a prefix.
+     *
+     * @param array  $entries Candidate plugin files.
+     * @param string $prefix  Required prefix.
+     * @return string[] Matching entries.
+     *
+     * @since 1.0.7
+     */
+    private function filterByPrefix( array $entries, string $prefix ): array {
+        return array_values(
+            array_filter(
+                $entries,
+                static fn( $entry ): bool => is_string( $entry ) && 0 === strpos( $entry, $prefix )
+            )
+        );
+    }
+
+    /**
+     * Load the plugin API if needed and deactivate plugin files, site and network.
+     *
+     * @param string[] $files Plugin files relative to the plugins directory.
+     *
+     * @since 1.0.7
+     */
+    private function callDeactivatePlugins( array $files ): void {
         if ( ! function_exists( 'deactivate_plugins' ) && defined( 'ABSPATH' ) && file_exists( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
             require_once ABSPATH . 'wp-admin/includes/plugin.php';
         }
@@ -388,6 +430,18 @@ class BPIRollbackManager {
      */
     protected function copyDir( string $source, string $destination ): bool {
         return $this->recursiveCopy( $source, $destination );
+    }
+
+    /**
+     * Check whether a directory can be modified.
+     *
+     * @param string $path Directory path.
+     * @return bool True if writable.
+     *
+     * @since 1.0.7
+     */
+    protected function isWritableDir( string $path ): bool {
+        return is_writable( $path );
     }
 
     /**
@@ -444,22 +498,27 @@ class BPIRollbackManager {
      * @return bool True on success.
      */
     private function copyDirectoryContents( string $source, string $destination ): bool {
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator( $source, \RecursiveDirectoryIterator::SKIP_DOTS ),
-            \RecursiveIteratorIterator::SELF_FIRST
-        );
-        $iterator->setMaxDepth( 50 );
+        try {
+            $iterator = new \RecursiveIteratorIterator(
+                new \RecursiveDirectoryIterator( $source, \RecursiveDirectoryIterator::SKIP_DOTS ),
+                \RecursiveIteratorIterator::SELF_FIRST
+            );
+            $iterator->setMaxDepth( 50 );
 
-        foreach ( $iterator as $item ) {
-            $target = $destination . DIRECTORY_SEPARATOR . $iterator->getSubPathname();
+            foreach ( $iterator as $item ) {
+                $target = $destination . DIRECTORY_SEPARATOR . $iterator->getSubPathname();
 
-            if ( $item->isDir() ) {
-                if ( ! is_dir( $target ) && ! wp_mkdir_p( $target ) ) {
+                if ( $item->isDir() ) {
+                    if ( ! is_dir( $target ) && ! wp_mkdir_p( $target ) ) {
+                        return false;
+                    }
+                } elseif ( ! copy( $item->getPathname(), $target ) ) {
                     return false;
                 }
-            } elseif ( ! copy( $item->getPathname(), $target ) ) {
-                return false;
             }
+        } catch ( \UnexpectedValueException $e ) {
+            // An unreadable subfolder: report a failed copy so the caller cleans up.
+            return false;
         }
 
         return true;
