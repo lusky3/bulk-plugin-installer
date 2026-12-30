@@ -1186,6 +1186,39 @@ if ( ! function_exists( 'activate_plugin' ) ) {
     }
 }
 
+if ( ! function_exists( 'get_site_option' ) ) {
+    /**
+     * Stub for get_site_option().
+     *
+     * @param string $option  Option name.
+     * @param mixed  $default Default value.
+     * @return mixed Option value.
+     */
+    function get_site_option( string $option, $default = false ) { // NOSONAR
+        global $bpi_test_site_options;
+        return is_array( $bpi_test_site_options ) && array_key_exists( $option, $bpi_test_site_options ) ? $bpi_test_site_options[ $option ] : $default;
+    }
+}
+
+if ( ! function_exists( 'deactivate_plugins' ) ) {
+    /**
+     * Stub for deactivate_plugins(): removes entries from the test active lists.
+     *
+     * @param string|string[] $plugins      Plugin files.
+     * @param bool            $silent       Silent flag.
+     * @param bool|null       $network_wide Network flag.
+     */
+    function deactivate_plugins( $plugins, bool $silent = false, ?bool $network_wide = null ): void { // NOSONAR
+        global $bpi_test_options, $bpi_test_site_options, $bpi_test_deactivated;
+        $plugins = (array) $plugins;
+        $bpi_test_deactivated[] = array( $plugins, $silent, $network_wide );
+        $bpi_test_options['active_plugins'] = array_values( array_diff( (array) ( $bpi_test_options['active_plugins'] ?? array() ), $plugins ) );
+        foreach ( $plugins as $plugin ) {
+            unset( $bpi_test_site_options['active_sitewide_plugins'][ $plugin ] );
+        }
+    }
+}
+
 if ( ! function_exists( 'is_plugin_active' ) ) {
     /**
      * Stub for is_plugin_active().

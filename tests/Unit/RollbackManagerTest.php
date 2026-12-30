@@ -46,6 +46,12 @@ class RollbackManagerTest extends TestCase {
      * Tear down test fixtures.
      */
     protected function tearDown(): void {
+        global $bpi_test_options, $bpi_test_site_options, $bpi_test_deactivated, $bpi_test_is_multisite;
+        unset( $bpi_test_options['active_plugins'] );
+        $bpi_test_site_options = array();
+        $bpi_test_deactivated  = array();
+        $bpi_test_is_multisite = false;
+
         $this->recursiveDelete( $this->tmpDir );
 
         // Clean up backup directories created by createBackup().
@@ -308,6 +314,64 @@ class RollbackManagerTest extends TestCase {
         $this->manager->removePartialInstall( $plugin_dir );
 
         $this->assertDirectoryDoesNotExist( $plugin_dir );
+    }
+
+    /**
+     * Test that removePartialInstall deactivates site-active and network-active files first.
+     */
+    public function test_remove_partial_install_deactivates_plugin_files_in_the_folder(): void {
+        global $bpi_test_options, $bpi_test_site_options, $bpi_test_deactivated, $bpi_test_is_multisite;
+        $bpi_test_deactivated = array();
+        $bpi_test_is_multisite = true;
+        $bpi_test_options['active_plugins'] = array( 'partial-plugin/main.php', 'partial-plugin/extra.php', 'other/other.php' );
+        $bpi_test_site_options['active_sitewide_plugins'] = array( 'partial-plugin/net.php' => 1, 'other/net.php' => 1 );
+
+        $plugin_dir = $this->tmpDir . DIRECTORY_SEPARATOR . 'partial-plugin';
+        $this->createPluginDir( $plugin_dir, array( 'main.php' => '<?php' ) );
+
+        $this->manager->removePartialInstall( $plugin_dir );
+
+        $this->assertDirectoryDoesNotExist( $plugin_dir );
+        $this->assertCount( 1, $bpi_test_deactivated );
+        $this->assertEqualsCanonicalizing(
+            array( 'partial-plugin/main.php', 'partial-plugin/extra.php', 'partial-plugin/net.php' ),
+            $bpi_test_deactivated[0][0]
+        );
+        $this->assertSame( array( 'other/other.php' ), $bpi_test_options['active_plugins'] );
+        $this->assertArrayHasKey( 'other/net.php', $bpi_test_site_options['active_sitewide_plugins'] );
+        $bpi_test_is_multisite = false;
+        $bpi_test_site_options = array();
+    }
+
+    /**
+     * Test that removePartialInstall leaves other plugins' active entries alone when none match.
+     */
+    public function test_remove_partial_install_does_not_deactivate_when_nothing_is_active(): void {
+        global $bpi_test_options, $bpi_test_deactivated;
+        $bpi_test_deactivated = array();
+        $bpi_test_options['active_plugins'] = array( 'other/other.php' );
+
+        $plugin_dir = $this->tmpDir . DIRECTORY_SEPARATOR . 'idle-plugin';
+        $this->createPluginDir( $plugin_dir, array( 'main.php' => '<?php' ) );
+
+        $this->manager->removePartialInstall( $plugin_dir );
+
+        $this->assertSame( array(), $bpi_test_deactivated );
+    }
+
+    /**
+     * Test that a successful restore leaves no temporary folders next to the plugin.
+     */
+    public function test_restore_backup_leaves_no_temporary_folders(): void {
+        $plugin_dir = $this->tmpDir . DIRECTORY_SEPARATOR . 'swap-plugin';
+        $this->createPluginDir( $plugin_dir, array( 'main.php' => 'v2' ) );
+        $backup = $this->tmpDir . DIRECTORY_SEPARATOR . 'swap-backup';
+        $this->createPluginDir( $backup, array( 'main.php' => 'v1' ) );
+
+        $this->assertTrue( $this->manager->restoreBackup( $backup, $plugin_dir ) );
+
+        $this->assertSame( 'v1', file_get_contents( $plugin_dir . '/main.php' ) );
+        $this->assertSame( array( '.', '..', 'swap-backup', 'swap-plugin' ), scandir( $this->tmpDir ) );
     }
 
     /**

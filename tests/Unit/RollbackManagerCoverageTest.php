@@ -21,6 +21,8 @@ class ControllableRollbackManager extends BPIRollbackManager {
     public bool $mkdirResult = true;
     public bool $copyDirResult = true;
     public bool $deleteDirResult = true;
+    public bool $renameResult = true;
+    public array $renames = array();
     public array $existingDirs = array();
     private string $backupBase;
 
@@ -49,6 +51,11 @@ class ControllableRollbackManager extends BPIRollbackManager {
 
     protected function deleteDir( string $path ): bool {
         return $this->deleteDirResult;
+    }
+
+    protected function renameDir( string $from, string $to ): bool {
+        $this->renames[] = array( $from, $to );
+        return $this->renameResult;
     }
 }
 
@@ -114,12 +121,44 @@ class RollbackManagerCoverageTest extends TestCase {
         $backup_path = '/fake/backup';
         $plugin_dir = '/fake/plugin';
         $this->manager->existingDirs = array( $backup_path, $plugin_dir );
-        $this->manager->deleteDirResult = false;
+        $this->manager->renameResult = false;
 
         $result = $this->manager->restoreBackup( $backup_path, $plugin_dir );
 
         $this->assertInstanceOf( \WP_Error::class, $result );
         $this->assertSame( 'restore_delete_failed', $result->get_error_code() );
+    }
+
+    public function test_restore_backup_keeps_current_plugin_when_copy_fails(): void {
+        $backup_path = '/fake/backup';
+        $plugin_dir  = '/fake/plugin';
+        $this->manager->existingDirs  = array( $backup_path, $plugin_dir );
+        $this->manager->copyDirResult = false;
+
+        $result = $this->manager->restoreBackup( $backup_path, $plugin_dir );
+
+        $this->assertSame( 'restore_copy_failed', $result->get_error_code() );
+        $this->assertSame( array(), $this->manager->renames, 'The current plugin folder must not be touched.' );
+    }
+
+    public function test_restore_backup_puts_old_folder_back_when_swap_fails(): void {
+        $backup_path = '/fake/backup';
+        $plugin_dir  = '/fake/plugin';
+
+        $manager = new class( '/fake/backups' ) extends ControllableRollbackManager {
+            protected function renameDir( string $from, string $to ): bool {
+                $this->renames[] = array( $from, $to );
+                // Moving the plugin aside works, moving the copy in does not.
+                return 1 === count( $this->renames ) || str_starts_with( $from, '/fake/plugin.bpi-old-' );
+            }
+        };
+        $manager->existingDirs = array( $backup_path, $plugin_dir );
+
+        $result = $manager->restoreBackup( $backup_path, $plugin_dir );
+
+        $this->assertSame( 'restore_copy_failed', $result->get_error_code() );
+        $this->assertCount( 3, $manager->renames );
+        $this->assertSame( $plugin_dir, $manager->renames[2][1], 'The previous folder must be moved back.' );
     }
 
     public function test_restore_backup_returns_error_when_copy_fails(): void {

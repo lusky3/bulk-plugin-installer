@@ -59,11 +59,16 @@ class FailingBackupRollbackManager extends BPIRollbackManager {
         return '/tmp/fake-backup-' . time();
     }
 
+    public bool $restoreShouldFail = false;
+    public array $cleaned = array();
+
     public function restoreBackup( string $backup_path, string $plugin_dir ): bool|\WP_Error {
-        return true;
+        return $this->restoreShouldFail ? new \WP_Error( 'restore_copy_failed', 'copy failed' ) : true;
     }
 
-    public function cleanupBackup( string $backup_path ): void {}
+    public function cleanupBackup( string $backup_path ): void {
+        $this->cleaned[] = $backup_path;
+    }
     public function removePartialInstall( string $plugin_dir ): void {}
 }
 
@@ -179,6 +184,37 @@ class PluginProcessorCoverageTest extends TestCase {
 
         $this->assertSame( 'failed', $result['status'] );
         $this->assertTrue( $result['rolled_back'] );
+    }
+
+    public function test_restored_update_removes_its_backup(): void {
+        $rollback  = new FailingBackupRollbackManager();
+        $processor = new CoverageTestableProcessor( $rollback, new BPILogManager(), new BPISettingsManager() );
+        $processor->defaultUpgraderResult = new \WP_Error( 'fail', 'Update failed' );
+
+        $result = $processor->processPlugin( array(
+            'slug' => 'fail-upd', 'action' => 'update', 'plugin_name' => 'Fail Upd',
+            'file_path' => '/tmp/fu.zip', 'plugin_file' => 'fail-upd/fail-upd.php',
+            'plugin_version' => '2.0.0', 'installed_version' => '1.0.0',
+        ) );
+
+        $this->assertTrue( $result['rolled_back'] );
+        $this->assertCount( 1, $rollback->cleaned );
+    }
+
+    public function test_failed_restore_keeps_the_backup(): void {
+        $rollback                = new FailingBackupRollbackManager();
+        $rollback->restoreShouldFail = true;
+        $processor = new CoverageTestableProcessor( $rollback, new BPILogManager(), new BPISettingsManager() );
+        $processor->defaultUpgraderResult = new \WP_Error( 'fail', 'Update failed' );
+
+        $result = $processor->processPlugin( array(
+            'slug' => 'fail-upd', 'action' => 'update', 'plugin_name' => 'Fail Upd',
+            'file_path' => '/tmp/fu.zip', 'plugin_file' => 'fail-upd/fail-upd.php',
+            'plugin_version' => '2.0.0', 'installed_version' => '1.0.0',
+        ) );
+
+        $this->assertFalse( $result['rolled_back'] );
+        $this->assertSame( array(), $rollback->cleaned );
     }
 
     public function test_handle_ajax_dry_run_success(): void {
