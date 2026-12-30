@@ -373,6 +373,21 @@ class AdminPagePreviewTest extends TestCase {
         $this->assertSame( 'two/demo.php', $item['plugin_file'] );
     }
 
+    public function test_preview_treats_network_active_plugin_file_as_active(): void {
+        global $bpi_test_installed_plugins, $bpi_test_options, $bpi_test_site_options;
+        $bpi_test_installed_plugins = array(
+            'two/two.php' => array( 'Name' => 'Two', 'Version' => self::VERSION_100 ),
+            'two/zzz.php' => array( 'Name' => 'Zeta', 'Version' => self::VERSION_100 ),
+        );
+        $bpi_test_options['active_plugins']                 = array();
+        $bpi_test_site_options['active_sitewide_plugins'] = array( 'two/zzz.php' => 1 );
+
+        $item = $this->previewItemFor( 'two' );
+
+        $bpi_test_site_options = array();
+        $this->assertSame( 'two/zzz.php', $item['plugin_file'] );
+    }
+
     public function test_preview_prefers_slug_named_file_when_none_is_active(): void {
         global $bpi_test_installed_plugins, $bpi_test_options;
         $bpi_test_installed_plugins = array(

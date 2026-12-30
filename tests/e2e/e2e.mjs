@@ -193,11 +193,27 @@ const rb = await req(ajax, { method: 'POST', body: new URLSearchParams({ action:
 check('batch rollback succeeds', parse(rb.text).success === true, rb.text.slice(0, 300));
 check('batch rollback restores v1.0.0', (await pluginRow('e2e-rb'))?.version === '1.0.0', JSON.stringify(await pluginRow('e2e-rb')));
 
-// 12. Update that renames the main file of an active plugin, Activate ticked: new main file is active.
+// 12. Update that renames the main file of an active plugin: activation is left to the user (see 12c).
 await flow('e2e-ren-1.0.0.zip');
 r = await flow('e2e-ren-2.0.0.zip');
 check('renamed-main update succeeds', r.result?.status === 'success' && r.result?.action === 'update', show(r));
-check('renamed-main update activates the new main file', (await fileRow('e2e-ren/main.php')) === true && r.result?.activated === true, show(r));
+check('renamed-main update does not activate in the same request and says so', (await fileRow('e2e-ren/main.php')) !== true && r.result?.activated !== true && /Activate it from the Plugins screen/.test((r.result?.messages || []).join(' ')), show(r));
+
+// 12b. Batch rollback of a new install deactivates it before removing it (no stale active_plugins entry).
+const activeList = async () => parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_active' }) })).text).active || [];
+r = await flow('e2e-nr-1.0.0.zip');
+check('rollback-of-install fixture is installed and active', r.result?.status === 'success' && (await activeList()).includes('e2e-nr/e2e-nr.php'), show(r));
+const rbi = await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_batch_rollback', _wpnonce: A.rollbackNonce, batch_id: r.raw?.data?.batch_id ?? '' }) });
+check('batch rollback of a new install succeeds', parse(rbi.text).success === true, rbi.text.slice(0, 300));
+// Read active_plugins before loading plugins.php: core prunes missing files from it there.
+check('rolled-back install leaves no stale active_plugins entry', !(await activeList()).some((f) => f.startsWith('e2e-nr/')), JSON.stringify(await activeList()));
+check('rolled-back install is gone', (await pluginRow('e2e-nr')) === null, JSON.stringify(await pluginRow('e2e-nr')));
+
+// 12c. Renamed main file where old and new files declare the same function: the request must not die.
+await flow('e2e-redecl-1.0.0.zip');
+r = await flow('e2e-redecl-2.0.0.zip');
+check('renamed-main update with a shared function name completes', r.status === 200 && r.result?.status === 'success', `${r.status} ${show(r)}`);
+check('renamed-main update tells the user to activate by hand', /Activate it from the Plugins screen/.test((r.result?.messages || []).join(' ')), show(r));
 
 // 13. Backups of successful updates are deleted once the batch expires.
 const backups = async () => parse((await req(ajax, { method: 'POST', body: new URLSearchParams({ action: 'bpi_e2e_backups' }) })).text).backups || [];

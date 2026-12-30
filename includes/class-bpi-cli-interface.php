@@ -342,6 +342,9 @@ class BPICLIInterface {
                         $action_label
                     )
                 );
+                if ( ! empty( $result['manual_activation_notice'] ) ) {
+                    \WP_CLI::warning( (string) $result['manual_activation_notice'] );
+                }
             }
             return;
         }

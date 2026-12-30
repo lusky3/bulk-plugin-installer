@@ -115,7 +115,11 @@ class RecordingRollbackManager extends BPIRollbackManager {
         return true;
     }
 
-    public function cleanupBackup( string $backup_path ): void {}
+    public array $cleaned = array();
+
+    public function cleanupBackup( string $backup_path ): void {
+        $this->cleaned[] = $backup_path;
+    }
 
     public function removePartialInstall( string $plugin_dir ): void {
         $this->removed[] = $plugin_dir;
@@ -265,6 +269,7 @@ class PluginProcessorPipelineTest extends TestCase {
         $this->assertSame( 'failed', $result['status'] );
         $this->assertTrue( $result['rolled_back'] );
         $this->assertSame( array(), $this->rollback->removed );
+        $this->assertSame( array( '/tmp/bpi-fake-backup' ), $this->rollback->cleaned );
     }
 
     // --- activation / main file -------------------------------------
@@ -674,7 +679,7 @@ class PluginProcessorPipelineTest extends TestCase {
         $this->assertArrayNotHasKey( 'backup_path', $result );
     }
 
-    public function test_update_that_renames_active_main_file_activates_new_main_file(): void {
+    public function test_update_that_renames_active_main_file_is_left_for_the_user_to_activate(): void {
         global $bpi_test_installed_plugins;
         $bpi_test_installed_plugins = array( 'demo/old.php' => array( 'Name' => 'Old', 'Version' => '1.0.0' ) );
         $this->processor->activePlugins = array( 'demo/old.php' => true );
@@ -688,8 +693,10 @@ class PluginProcessorPipelineTest extends TestCase {
         $result = $this->processor->processPlugin( $this->item( array( 'action' => 'update', 'activate' => true ) ) );
 
         $this->assertSame( 'success', $result['status'] );
-        $this->assertTrue( $result['activated'] );
-        $this->assertSame( array( 'demo/main.php' ), $this->processor->activated );
+        $this->assertFalse( $result['activated'] ?? false );
+        $this->assertSame( array(), $this->processor->activated );
+        $this->assertStringContainsString( 'Activate it from the Plugins screen', implode( ' ', $result['messages'] ) );
+        $this->assertStringContainsString( 'Activate it from the Plugins screen', $result['manual_activation_notice'] );
     }
 
     public function test_update_without_batch_manager_does_not_keep_backup_path(): void {

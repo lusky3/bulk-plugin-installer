@@ -372,7 +372,10 @@ class BPIAdminPage {
         }
         $installed_plugins = function_exists( 'get_plugins' ) ? get_plugins() : array();
         $installed_by_slug = array();
-        $active_plugins = (array) get_option( 'active_plugins', array() );
+        $active_plugins = array_merge(
+            (array) get_option( 'active_plugins', array() ),
+            array_keys( (array) get_site_option( 'active_sitewide_plugins', array() ) )
+        );
         foreach ( $installed_plugins as $plugin_file => $plugin_info ) {
             $slug = dirname( $plugin_file );
             if ( '.' === $slug ) {

@@ -1025,6 +1025,11 @@ class BPIPluginProcessor {
         if ( '' !== $backup_path ) {
             $restore_result = $this->rollback->restoreBackup( $backup_path, $plugin_dir );
             $result['rolled_back'] = ! is_wp_error( $restore_result );
+            if ( $result['rolled_back'] ) {
+                // The plugin is back in place, so the backup copy is no longer needed.
+                // A failed restore keeps it so the files can be recovered by hand.
+                $this->rollback->cleanupBackup( $backup_path );
+            }
         } elseif ( ! $dir_existed && ! $this->isFolderExistsError( $install_result ) ) {
             // Only remove what this operation created. A folder that was
             // already there (including one created concurrently) must stay intact.
@@ -1068,6 +1073,20 @@ class BPIPluginProcessor {
         // An update never activates a different plugin in a folder that already had an
         // active one, unless every previously active file is gone (renamed main file).
         if ( 'update' === $action && array() !== array_intersect( $previously_active, $this->listFolderPluginFiles( (string) dirname( $plugin_file ) ) ) ) {
+            return;
+        }
+
+        // The renamed main file replaces one that is already loaded in this request. Activating
+        // it here includes the new file next to the old one, which stops PHP with a fatal error
+        // when both declare the same function or class. Leave activation to the user.
+        if ( 'update' === $action && array() !== $previously_active ) {
+            $notice = sprintf(
+                /* translators: %s: plugin name */
+                __( '"%s" was updated and its main file was renamed. Activate it from the Plugins screen.', 'bulk-plugin-installer' ),
+                $result['plugin_name'] ?? ''
+            );
+            $result['messages'][]              = $notice;
+            $result['manual_activation_notice'] = $notice;
             return;
         }
 

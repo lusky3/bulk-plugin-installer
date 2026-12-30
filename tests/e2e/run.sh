@@ -11,7 +11,7 @@ UPLOADS="$(mktemp -d)"
 export BPI_E2E_UPLOADS="$UPLOADS"
 
 npx --yes @wp-playground/cli@3.1.72 server \
-  --php="$PHP_VERSION" --wp="$WP_VERSION" --login --port="$PORT" \
+  --php="$PHP_VERSION" --wp="$WP_VERSION" --login --port="$PORT" ${BPI_E2E_WORKERS:+--workers="$BPI_E2E_WORKERS"} \
   --blueprint="$ROOT/tests/e2e/blueprint.json" \
   --mount="$UPLOADS:/wordpress/wp-content/uploads" \
   --mount="$ROOT/tests/e2e/mu:/wordpress/wp-content/mu-plugins" \

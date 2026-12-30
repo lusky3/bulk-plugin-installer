@@ -27,3 +27,10 @@ add_action( 'wp_ajax_bpi_e2e_backups', function () {
 	$dir = WP_CONTENT_DIR . '/bpi-backups';
 	wp_send_json( array( 'backups' => is_dir( $dir ) ? array_values( array_diff( scandir( $dir ), array( '.', '..' ) ) ) : array() ) );
 } );
+add_action( 'wp_ajax_bpi_e2e_active', function () {
+	if ( ! current_user_can( 'manage_options' ) ) {
+		wp_die( 'no', 403 );
+	}
+	wp_cache_flush();
+	wp_send_json( array( 'active' => array_values( (array) get_option( 'active_plugins', array() ) ) ) );
+} );
