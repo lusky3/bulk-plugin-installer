@@ -256,12 +256,10 @@ class BPINotificationManager {
         foreach ( $notices as $notice ) {
             $allowed_types = array( 'success', 'error', 'warning', 'info' );
             $type          = in_array( $notice['type'] ?? '', $allowed_types, true ) ? $notice['type'] : 'info';
-            $type          = esc_attr( $type );
-            $message       = wp_kses_post( $notice['message'] ?? '' );
             printf(
                 '<div class="notice notice-%s is-dismissible"><p>%s</p></div>',
-                $type,
-                $message
+                esc_attr( $type ),
+                wp_kses_post( $notice['message'] ?? '' )
             );
         }
 

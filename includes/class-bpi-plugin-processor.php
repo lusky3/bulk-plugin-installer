@@ -223,7 +223,11 @@ class BPIPluginProcessor {
                 'plugin_name' => $plugin_name,
                 'action'      => $action,
                 'status'      => 'failed',
-                'messages'    => array( sprintf( __( 'Invalid plugin slug "%s".', 'bulk-plugin-installer' ), $slug ) ),
+                'messages'    => array( sprintf(
+                    /* translators: %s: plugin slug. */
+                    __( 'Invalid plugin slug "%s".', 'bulk-plugin-installer' ),
+                    $slug
+                ) ),
                 'activated'   => false,
                 'rolled_back' => false,
             );
@@ -235,7 +239,11 @@ class BPIPluginProcessor {
                 'plugin_name' => $plugin_name,
                 'action'      => $action,
                 'status'      => 'failed',
-                'messages'    => array( sprintf( __( 'File path missing for "%s".', 'bulk-plugin-installer' ), $plugin_name ) ),
+                'messages'    => array( sprintf(
+                    /* translators: %s: plugin name. */
+                    __( 'File path missing for "%s".', 'bulk-plugin-installer' ),
+                    $plugin_name
+                ) ),
                 'activated'   => false,
                 'rolled_back' => false,
             );
@@ -897,6 +905,7 @@ class BPIPluginProcessor {
             if ( is_wp_error( $backup_path ) ) {
                 $result['status']     = 'failed';
                 $result['messages'][] = sprintf(
+                    /* translators: %1$s: plugin name, %2$s: error message. */
                     __( 'Failed to create backup for "%1$s": %2$s', 'bulk-plugin-installer' ),
                     $plugin_name,
                     $backup_path->get_error_message()
@@ -928,6 +937,7 @@ class BPIPluginProcessor {
 
         $result['status']     = 'success';
         $result['messages'][] = sprintf(
+            /* translators: %1$s: action performed (updated or installed), %2$s: plugin name. */
             __( 'Successfully %1$s "%2$s".', 'bulk-plugin-installer' ),
             'update' === $action ? 'updated' : 'installed',
             $plugin_name
@@ -960,12 +970,14 @@ class BPIPluginProcessor {
             $result['is_dry_run'] = true;
             $result['compatibility_issues'] = array(
                 sprintf(
+                    /* translators: %1$s: required PHP version, %2$s: current PHP version. */
                     __( 'Requires PHP %1$s (current: %2$s).', 'bulk-plugin-installer' ),
                     $requires_php,
                     PHP_VERSION
                 ),
             );
             $result['messages'][] = sprintf(
+                /* translators: %s: plugin name. */
                 __( 'Skipped "%s" due to compatibility issues.', 'bulk-plugin-installer' ),
                 $plugin_name
             );
@@ -977,6 +989,7 @@ class BPIPluginProcessor {
         $result['status']     = 'success';
         $result['is_dry_run'] = true;
         $result['messages'][] = sprintf(
+            /* translators: %1$s: action (update or install), %2$s: plugin name. */
             __( 'Dry run: would %1$s "%2$s".', 'bulk-plugin-installer' ),
             'update' === $action ? 'update' : 'install',
             $plugin_name
@@ -984,6 +997,7 @@ class BPIPluginProcessor {
 
         if ( $this->shouldActivate( $plugin_data ) ) {
             $result['messages'][] = sprintf(
+                /* translators: %s: plugin name. */
                 __( 'Would activate "%s" after installation.', 'bulk-plugin-installer' ),
                 $plugin_name
             );
@@ -1012,6 +1026,7 @@ class BPIPluginProcessor {
 
         $result['status']     = 'failed';
         $result['messages'][] = sprintf(
+            /* translators: %1$s: action (install or update), %2$s: plugin name, %3$s: error message. */
             __( 'Failed to %1$s "%2$s": %3$s', 'bulk-plugin-installer' ),
             $result['action'] ?? 'install',
             $result['plugin_name'] ?? '',
@@ -1099,6 +1114,7 @@ class BPIPluginProcessor {
 
         if ( is_wp_error( $activate_result ) ) {
             $result['messages'][] = sprintf(
+                /* translators: %1$s: plugin name, %2$s: error message. */
                 __( '"%1$s" could not be activated: %2$s', 'bulk-plugin-installer' ),
                 $result['plugin_name'] ?? '',
                 $activate_result->get_error_message()
@@ -1106,6 +1122,7 @@ class BPIPluginProcessor {
         } else {
             $result['activated']  = true;
             $result['messages'][] = sprintf(
+                /* translators: %s: plugin name. */
                 __( 'Activated "%s".', 'bulk-plugin-installer' ),
                 $result['plugin_name'] ?? ''
             );

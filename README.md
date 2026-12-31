@@ -5,7 +5,7 @@
 [![Security](../../actions/workflows/security.yml/badge.svg)](../../actions/workflows/security.yml)
 [![Integration](../../actions/workflows/integration.yml/badge.svg)](../../actions/workflows/integration.yml)
 [![PHP Version](https://img.shields.io/badge/php-%3E%3D8.3-8892BF.svg)](https://php.net)
-[![WordPress](https://img.shields.io/badge/wordpress-%3E%3D5.8-21759B.svg)](https://wordpress.org)
+[![WordPress](https://img.shields.io/badge/wordpress-%3E%3D5.9-21759B.svg)](https://wordpress.org)
 [![License](https://img.shields.io/badge/license-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](../../pulls)
 
@@ -29,7 +29,7 @@ Upload and install multiple WordPress plugin ZIP files in a single operation wit
 
 ## Requirements
 
-- WordPress 5.8 or later
+- WordPress 5.9 or later
 - PHP 8.3 or later
 
 ## Installation

@@ -321,7 +321,7 @@ class BPIGithubUpdater {
             'package'      => $package,
             'body'         => $body['body'] ?? '',
             'published_at' => $published,
-            'requires'     => '5.8',
+            'requires'     => '5.9',
             'tested'       => '',
             'requires_php' => '8.3',
         );
@@ -360,7 +360,7 @@ class BPIGithubUpdater {
      *
      * Supports lines like:
      *   Tested up to: 6.9
-     *   Requires at least: 5.8
+     *   Requires at least: 5.9
      *   Requires PHP: 8.2
      *
      * @param array $data Current release data.
