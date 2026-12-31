@@ -223,11 +223,13 @@ class BPIPluginProcessor {
                 'plugin_name' => $plugin_name,
                 'action'      => $action,
                 'status'      => 'failed',
-                'messages'    => array( sprintf(
-                    /* translators: %s: plugin slug. */
-                    __( 'Invalid plugin slug "%s".', 'bulk-plugin-installer' ),
-                    $slug
-                ) ),
+                'messages'    => array(
+                    sprintf(
+                        /* translators: %s: plugin slug. */
+                        __( 'Invalid plugin slug "%s".', 'bulk-plugin-installer' ),
+                        $slug
+                    ),
+                ),
                 'activated'   => false,
                 'rolled_back' => false,
             );
@@ -239,11 +241,13 @@ class BPIPluginProcessor {
                 'plugin_name' => $plugin_name,
                 'action'      => $action,
                 'status'      => 'failed',
-                'messages'    => array( sprintf(
-                    /* translators: %s: plugin name. */
-                    __( 'File path missing for "%s".', 'bulk-plugin-installer' ),
-                    $plugin_name
-                ) ),
+                'messages'    => array(
+                    sprintf(
+                        /* translators: %s: plugin name. */
+                        __( 'File path missing for "%s".', 'bulk-plugin-installer' ),
+                        $plugin_name
+                    ),
+                ),
                 'activated'   => false,
                 'rolled_back' => false,
             );

@@ -21,6 +21,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$1"
 BUILD_DIR="$(cd "$1" && pwd)/${PLUGIN_DIR}"
 
+rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 
 cd "${ROOT}"
