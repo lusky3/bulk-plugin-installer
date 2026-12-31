@@ -408,30 +408,20 @@ class BPICLIInterface {
      */
     private function validateSingleFile( string $path, array $installed_plugins = array() ): ?array {
         if ( ! file_exists( $path ) ) {
-            \WP_CLI::warning( sprintf(
-                /* translators: %s: file path. */
-                __( 'File not found: %s', 'bulk-plugin-installer' ),
-                $path
-            ) );
+            /* translators: %s: file path. */
+            \WP_CLI::warning( sprintf( __( 'File not found: %s', 'bulk-plugin-installer' ), $path ) );
             return null;
         }
         $analysis = $this->uploader->analyzeZip( $path );
         if ( is_wp_error( $analysis ) ) {
-            \WP_CLI::warning( sprintf(
-                /* translators: %1$s: file name, %2$s: error message. */
-                __( 'Invalid file "%1$s": %2$s', 'bulk-plugin-installer' ),
-                basename( $path ),
-                $analysis->get_error_message()
-            ) );
+            /* translators: %1$s: file name, %2$s: error message. */
+            \WP_CLI::warning( sprintf( __( 'Invalid file "%1$s": %2$s', 'bulk-plugin-installer' ), basename( $path ), $analysis->get_error_message() ) );
             return null;
         }
         $headers = $analysis['headers'] ?? array();
         if ( empty( $headers['plugin_name'] ) ) {
-            \WP_CLI::warning( sprintf(
-                /* translators: %s: file name. */
-                __( 'No valid plugin header found in "%s".', 'bulk-plugin-installer' ),
-                basename( $path )
-            ) );
+            /* translators: %s: file name. */
+            \WP_CLI::warning( sprintf( __( 'No valid plugin header found in "%s".', 'bulk-plugin-installer' ), basename( $path ) ) );
             return null;
         }
         $slug = $analysis['slug'] ?? '';
