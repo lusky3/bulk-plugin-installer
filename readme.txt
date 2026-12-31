@@ -4,7 +4,7 @@ Tags: bulk, plugin, installer, upload, batch
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 8.3
-Stable tag: 1.0.6
+Stable tag: 1.0.7
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,17 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 
 == Changelog ==
 
+= 1.0.7 =
+* Fix: Uploaded ZIPs are deleted after installing. Any left over are deleted at a later upload, once they are a day old
+* Fix: Installed plugins no longer stay in the queue
+* Fix: Uploading several ZIPs at once no longer loses some of them
+* Fix: Undoing a new install deactivates the plugin before removing it
+* Fix: If undoing an update fails, the installed version stays in place
+* Fix: An update that renames the main file of an active plugin no longer causes a server error. Activate the plugin again from the Plugins screen afterwards
+* Fix: A dry run warns when a plugin needs a newer PHP version
+* Security: Uploaded ZIPs are stored under names that can't be guessed
+* WP-CLI: "install --profile" now says that saved profiles can only be previewed, with --dry-run
+
 = 1.0.6 =
 * Fix: Installing and updating plugins from the browser works again (every attempt failed with "File path missing")
 * Fix: Updates install the ZIP you uploaded
@@ -139,6 +150,9 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 * Activity logging
 
 == Upgrade Notice ==
+
+= 1.0.7 =
+Safer undo, and uploaded ZIPs are cleaned up after installing.
 
 = 1.0.6 =
 Fixes installing and updating plugins from the browser, which failed for every plugin in 1.0.5.
