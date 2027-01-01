@@ -1,0 +1,52 @@
+name: Tests Passed
+
+# One check that branch rules can require. The test workflows only run when
+# matching files change, so they cannot be required directly: a docs-only pull
+# request would wait for them forever. This job has no path filter. It waits
+# for whichever test workflows did start on the commit and passes only if all
+# of them passed.
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: tests-passed-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tests-passed:
+    name: tests-passed
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Wait for the test workflows on this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          # Workflow names, exactly as in their `name:` lines.
+          REQUIRED: 'Tests|Integration Tests|E2E Tests|Lint & Coding Standards'
+        run: |
+          set -euo pipefail
+          # Give GitHub time to queue the workflows this commit triggers.
+          sleep 60
+          while :; do
+            runs=$(gh run list -R "$REPO" --commit "$SHA" --limit 100 --json name,status,conclusion)
+            mine=$(jq --arg re "^(${REQUIRED})$" '[.[] | select(.name | test($re))]' <<<"$runs")
+            pending=$(jq '[.[] | select(.status != "completed")] | length' <<<"$mine")
+            [ "$pending" -eq 0 ] && break
+            echo "Waiting for $pending test workflow run(s)..."
+            sleep 30
+          done
+          jq -r '.[] | "\(.name): \(.conclusion)"' <<<"$mine"
+          failed=$(jq '[.[] | select(.conclusion != "success" and .conclusion != "skipped")] | length' <<<"$mine")
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::$failed test workflow run(s) did not pass."
+            exit 1
+          fi
+          echo "All $(jq length <<<"$mine") test workflow run(s) passed. Zero means this change needed none."

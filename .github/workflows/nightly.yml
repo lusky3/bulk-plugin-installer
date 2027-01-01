@@ -1,0 +1,95 @@
+name: Nightly
+
+# Publishes the current main branch as a pre-release named "nightly".
+# Stable releases come only from version tags (release.yml). The plugin's
+# updater reads GitHub's "latest release", which never includes pre-releases.
+
+on:
+  schedule:
+    - cron: '17 7 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  NIGHTLY_WARNING: '⚠️ Experimental, dangerous, untested. Could eat your babysitter.'
+
+jobs:
+  nightly:
+    name: Build & publish nightly
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip when main has not moved
+        id: changed
+        run: |
+          head=$(git rev-parse HEAD)
+          last=$(git rev-parse -q --verify 'refs/tags/nightly^{commit}' || true)
+          if [ "$head" = "$last" ]; then
+            echo "Nightly already built from $head."
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up PHP
+        if: steps.changed.outputs.build == 'true'
+        uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          extensions: zip, mbstring, intl
+          tools: composer
+          coverage: none
+
+      - name: Install production dependencies
+        if: steps.changed.outputs.build == 'true'
+        run: composer install --no-dev --prefer-dist --no-progress --optimize-autoloader
+
+      - name: Set up Node.js
+        if: steps.changed.outputs.build == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 24
+
+      - name: Minify assets
+        if: steps.changed.outputs.build == 'true'
+        run: |
+          npx terser assets/js/bpi-admin.js -o assets/js/bpi-admin.min.js --compress --mangle
+          npx csso-cli assets/css/bpi-admin.css -o assets/css/bpi-admin.min.css
+
+      - name: Build plugin ZIP
+        if: steps.changed.outputs.build == 'true'
+        run: |
+          bin/build-plugin.sh /tmp/build
+          cd /tmp/build
+          zip -qr /tmp/bulk-plugin-installer-nightly.zip bulk-plugin-installer/
+
+      - name: Publish the nightly pre-release
+        if: steps.changed.outputs.build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          {
+            echo "$NIGHTLY_WARNING"
+            echo
+            echo "Built from \`${sha}\` on main. Not a release. For a tested version, use the latest release."
+          } > /tmp/notes.md
+          gh release delete nightly --cleanup-tag --yes 2>/dev/null || true
+          gh release create nightly /tmp/bulk-plugin-installer-nightly.zip \
+            --target "$sha" \
+            --prerelease \
+            --latest=false \
+            --title "Nightly $(date -u +%F) (${sha:0:7})" \
+            --notes-file /tmp/notes.md
