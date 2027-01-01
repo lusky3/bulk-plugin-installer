@@ -4,7 +4,7 @@ Tags: bulk, plugin, installer, upload, batch
 Requires at least: 5.9
 Tested up to: 7.2
 Requires PHP: 8.3
-Stable tag: 1.0.7
+Stable tag: 1.0.8
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -79,6 +79,13 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 
 == Changelog ==
 
+= 1.0.8 =
+* Requires WordPress 5.9 or later
+* Fix: Cleaning up no longer deletes files elsewhere on the server that a link in the plugin's temporary or backup folder points to
+* Fix: Deactivating the plugin also removes its saved admin notices
+* Fix: Three messages that could not be translated can be now
+* Change: Files are moved, deleted and uploaded through WordPress's own functions. If a multisite network limits upload sizes, that limit now applies to plugin ZIPs too
+
 = 1.0.7 =
 * Fix: Uploaded ZIPs are deleted after installing. Any left over are deleted at a later upload, once they are a day old
 * Fix: Installed plugins no longer stay in the queue
@@ -150,6 +157,9 @@ Yes. Deactivation only cleans up temporary data (queue transients and backup fil
 * Activity logging
 
 == Upgrade Notice ==
+
+= 1.0.8 =
+Safer cleanup of temporary files and backups. Requires WordPress 5.9 or later.
 
 = 1.0.7 =
 Safer undo, and uploaded ZIPs are cleaned up after installing.
