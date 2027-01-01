@@ -170,9 +170,15 @@ class FilesystemTest extends TestCase {
         $deep = $tree . str_repeat( '/d', 52 );
         mkdir( $deep, 0755, true );
 
-        $this->assertFalse( ( new BPIFilesystem() )->deleteTree( $tree ) );
-
-        $this->assertDirectoryExists( $tree );
+        try {
+            $this->assertFalse( ( new BPIFilesystem() )->deleteTree( $tree ) );
+            $this->assertDirectoryExists( $tree );
+        } finally {
+            // The limit stops the helper, so the fixture is removed level by level.
+            for ( $level = 52; $level >= 0; $level-- ) {
+                rmdir( $tree . str_repeat( '/d', $level ) );
+            }
+        }
     }
 
     public function test_rollback_move_fails_when_the_destination_exists(): void {
@@ -209,7 +215,7 @@ class FilesystemTest extends TestCase {
         $this->assertTrue( $bpi_test_json_responses[0]['success'] );
         $call = $bpi_test_handle_upload_calls[0];
         $this->assertFalse( $call['overrides']['test_form'] );
-        $this->assertSame( array( 'zip' => 'application/zip' ), $call['overrides']['mimes'] );
+        $this->assertFalse( $call['overrides']['test_type'] );
         $this->assertSame( array(), $bpi_test_hooks, 'The upload_dir filter must be removed again.' );
         $stored = glob( \BPIQueueManager::getTempDir() . 'core-upload-*.zip' );
         $this->assertNotEmpty( $stored );

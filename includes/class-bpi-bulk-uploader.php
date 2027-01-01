@@ -202,9 +202,10 @@ class BPIBulkUploader {
     /**
      * Move the uploaded ZIP into the private queue folder through WordPress.
      *
-     * Uses `wp_handle_upload()` like core's own plugin upload, so the site's
-     * upload rules apply (on multisite the allowed file types and the
-     * network's upload limit). The folder and the random file name are set
+     * Uses `wp_handle_upload()` with the same options as core's own plugin
+     * upload, so the size rules apply (on multisite the network's upload
+     * limit). The file type list is skipped, as core does, because the ZIP was
+     * already validated and a site may leave ZIP out of its allowed types. The folder and the random file name are set
      * for this one call with a temporary `upload_dir` filter, which is
      * removed again on every path.
      *
@@ -232,7 +233,7 @@ class BPIBulkUploader {
                 $file,
                 array(
                     'test_form'                => false,
-                    'mimes'                    => array( 'zip' => 'application/zip' ),
+                    'test_type'                => false, // Like core's plugin upload: the ZIP was already validated.
                     'unique_filename_callback' => static fn(): string => $name,
                 )
             );
