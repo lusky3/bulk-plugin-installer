@@ -18,7 +18,7 @@ This runs 726 tests in about 5 seconds. Integration and end-to-end tests run onl
   - `.github/workflows/e2e.yml`: WordPress Playground with PHP 8.3 + WP 6.9, and PHP 8.4 + WP 7.0, 7.1 and 7.2.
 - Tests live in `tests/Unit`, `tests/Property` and `tests/e2e`. The bootstrap and stubs are in `tests/`.
 - `bin/build-plugin.sh` builds the release package.
-- Releases come only from `v*` tags created by the owner. Agents never create tags or stable releases.
+- Releases come only from `v*` tags created by the owner. Agents never create tags or stable releases. If a release is needed, ask the owner to tag it.
 
 ## Dismissed findings
 
