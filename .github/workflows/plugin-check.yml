@@ -29,10 +29,9 @@ jobs:
   plugin-check:
     name: WordPress Plugin Check
     runs-on: ubuntu-26.04
-    # One error is expected and has no fix: `plugin_updater_detected` in class-bpi-github-updater.php.
-    # The rule bans every updater outside WordPress.org, and this plugin updates from GitHub.
-    # Any other error means a regression: read the log.
-    continue-on-error: true
+    # The only rule allowed to be skipped is `plugin_updater_detected`, by the owner's decision.
+    # That rule covers plugins hosted on WordPress.org, and this plugin updates from GitHub.
+    # Remove the skip if a WordPress.org version is published.
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -57,3 +56,4 @@ jobs:
         with:
           build-dir: ${{ runner.temp }}/package/bulk-plugin-installer
           wp-version: 'latest'
+          ignore-codes: 'plugin_updater_detected'
