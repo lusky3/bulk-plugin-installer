@@ -327,7 +327,7 @@ class BPICLIInterface {
             if ( $dry_run ) {
                 \WP_CLI::log(
                     sprintf(
-                        /* translators: 1: action, 2: plugin name */
+                        /* translators: %1$s: action (update or install), %2$s: plugin name. */
                         __( 'Dry run: would %1$s "%2$s".', 'bulk-plugin-installer' ),
                         $action_label,
                         $name
@@ -400,6 +400,46 @@ class BPICLIInterface {
     }
 
     /**
+     * Analyze a ZIP file and describe why it is unusable, if it is.
+     *
+     * @since 1.0.8
+     *
+     * @param string $path    File path to analyze.
+     * @param string $problem Receives the translated problem description on failure.
+     * @return array|null Analysis array, or null when the file is unusable.
+     */
+    private function analyzeFile( string $path, string &$problem ): ?array {
+        if ( ! file_exists( $path ) ) {
+            $problem = sprintf(
+                /* translators: %s: file path. */
+                __( 'File not found: %s', 'bulk-plugin-installer' ),
+                $path
+            );
+            return null;
+        }
+        $analysis = $this->uploader->analyzeZip( $path );
+        if ( is_wp_error( $analysis ) ) {
+            $problem = sprintf(
+                /* translators: %1$s: file name, %2$s: error message. */
+                __( 'Invalid file "%1$s": %2$s', 'bulk-plugin-installer' ),
+                basename( $path ),
+                $analysis->get_error_message()
+            );
+            return null;
+        }
+        $headers = $analysis['headers'] ?? array();
+        if ( empty( $headers['plugin_name'] ) ) {
+            $problem = sprintf(
+                /* translators: %s: file name. */
+                __( 'No valid plugin header found in "%s".', 'bulk-plugin-installer' ),
+                basename( $path )
+            );
+            return null;
+        }
+        return $analysis;
+    }
+
+    /**
      * Validate a single ZIP file and extract plugin data.
      *
      * @param string $path              File path to validate.
@@ -407,20 +447,13 @@ class BPICLIInterface {
      * @return array|null Plugin data array or null if invalid.
      */
     private function validateSingleFile( string $path, array $installed_plugins = array() ): ?array {
-        if ( ! file_exists( $path ) ) {
-            \WP_CLI::warning( sprintf( __( 'File not found: %s', 'bulk-plugin-installer' ), $path ) );
-            return null;
-        }
-        $analysis = $this->uploader->analyzeZip( $path );
-        if ( is_wp_error( $analysis ) ) {
-            \WP_CLI::warning( sprintf( __( 'Invalid file "%1$s": %2$s', 'bulk-plugin-installer' ), basename( $path ), $analysis->get_error_message() ) );
+        $problem  = '';
+        $analysis = $this->analyzeFile( $path, $problem );
+        if ( null === $analysis ) {
+            \WP_CLI::warning( $problem );
             return null;
         }
         $headers = $analysis['headers'] ?? array();
-        if ( empty( $headers['plugin_name'] ) ) {
-            \WP_CLI::warning( sprintf( __( 'No valid plugin header found in "%s".', 'bulk-plugin-installer' ), basename( $path ) ) );
-            return null;
-        }
         $slug = $analysis['slug'] ?? '';
         if ( empty( $installed_plugins ) ) {
             $installed_plugins = function_exists( 'get_plugins' ) ? get_plugins() : array();

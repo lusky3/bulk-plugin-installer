@@ -39,8 +39,7 @@ foreach ( $bpi_options as $option ) {
 
 // Drop the log table.
 global $wpdb;
-$table_name = $wpdb->prefix . 'bpi_log';
-$wpdb->query( "DROP TABLE IF EXISTS {$table_name}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}bpi_log" );
 
 // Delete all BPI transients.
 $wpdb->query( $wpdb->prepare(

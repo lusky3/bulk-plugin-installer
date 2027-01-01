@@ -4,7 +4,7 @@
  * Plugin URI:        https://github.com/lusky3/bulk-plugin-installer
  * Description:       Upload and install multiple WordPress plugin ZIP files in a single operation with preview, rollback, and profile support.
  * Version:           1.0.7
- * Requires at least: 5.8
+ * Requires at least: 5.9
  * Requires PHP:      8.3
  * Author:            Cody (lusky3) + Bulk Plugin Installer Contributors
  * Author URI:        https://github.com/lusky3
@@ -335,23 +335,18 @@ class BulkPluginInstaller {
             '_transient_timeout_bpi_queue_',
             '_transient_bpi_batch_',
             '_transient_timeout_bpi_batch_',
-            '_transient_bpi_admin_notice_',
-            '_transient_timeout_bpi_admin_notice_',
+            '_transient_bpi_admin_notice',
+            '_transient_timeout_bpi_admin_notice',
         );
 
-        $where_clauses = array();
-        $values        = array();
         foreach ( $patterns as $prefix ) {
-            $where_clauses[] = 'option_name LIKE %s';
-            $values[]        = $wpdb->esc_like( $prefix ) . '%';
+            $wpdb->query(
+                $wpdb->prepare(
+                    "DELETE FROM {$wpdb->options} WHERE option_name LIKE %s",
+                    $wpdb->esc_like( $prefix ) . '%'
+                )
+            );
         }
-
-        $wpdb->query(
-            $wpdb->prepare(
-                "DELETE FROM {$wpdb->options} WHERE " . implode( ' OR ', $where_clauses ),
-                ...$values
-            )
-        );
 
         // Remove temporary backup files.
         $backup_dir = WP_CONTENT_DIR . '/bpi-backups';

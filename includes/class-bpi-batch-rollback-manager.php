@@ -40,11 +40,6 @@ class BPIBatchRollbackManager {
     private const ACTIVE_BATCHES_KEY = 'bpi_active_batches';
 
     /**
-     * Success message for batch rollback completion.
-     */
-    private const MSG_ROLLBACK_SUCCESS = 'Batch rollback completed successfully.';
-
-    /**
      * Per-plugin rollback manager.
      *
      * @var BPIRollbackManager
@@ -191,7 +186,7 @@ class BPIBatchRollbackManager {
                 'plugin_name' => '',
                 'status'      => empty( $failures ) ? 'success' : 'partial',
                 'message'     => empty( $failures )
-                    ? __( self::MSG_ROLLBACK_SUCCESS, 'bulk-plugin-installer' )
+                    ? $this->rollbackSuccessMessage()
                     : sprintf(
                         /* translators: %s: list of failures */
                         __( 'Batch rollback completed with errors: %s', 'bulk-plugin-installer' ),
@@ -476,7 +471,7 @@ class BPIBatchRollbackManager {
             ) );
             $this->notificationManager->queueAdminNotice(
                 $result['success']
-                    ? __( self::MSG_ROLLBACK_SUCCESS, 'bulk-plugin-installer' )
+                    ? $this->rollbackSuccessMessage()
                     : __( 'Batch rollback completed with errors.', 'bulk-plugin-installer' ),
                 $result['success'] ? 'success' : 'warning'
             );
@@ -485,7 +480,7 @@ class BPIBatchRollbackManager {
         if ( $result['success'] ) {
             wp_send_json_success(
                 array(
-                    'message' => __( self::MSG_ROLLBACK_SUCCESS, 'bulk-plugin-installer' ),
+                    'message' => $this->rollbackSuccessMessage(),
                     'results' => $result['results'],
                 )
             );
@@ -503,6 +498,16 @@ class BPIBatchRollbackManager {
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
+
+    /**
+     * Get the translated batch rollback success message.
+     *
+     * @since 1.0.8
+     * @return string
+     */
+    private function rollbackSuccessMessage(): string {
+        return __( 'Batch rollback completed successfully.', 'bulk-plugin-installer' );
+    }
 
     /**
      * Get the list of active batch IDs from the option.

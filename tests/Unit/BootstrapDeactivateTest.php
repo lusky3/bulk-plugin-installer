@@ -67,6 +67,39 @@ class BootstrapDeactivateTest extends TestCase {
         $this->assertDirectoryDoesNotExist( $this->backupDir );
     }
 
+    public function test_deactivate_patterns_match_the_real_admin_notice_key(): void {
+        global $wpdb, $bpi_test_transients, $bpi_test_current_user_id;
+        $bpi_test_transients      = array();
+        $bpi_test_current_user_id = 1;
+        $wpdb->bpi_queries        = array();
+
+        $manager = new \BPINotificationManager( new \BPISettingsManager() );
+        $manager->queueAdminNotice( 'Hello', 'success' );
+        $notice_key = array_key_first( $bpi_test_transients );
+        $this->assertNotNull( $notice_key );
+
+        BulkPluginInstaller::getInstance()->deactivate();
+
+        $prefixes = array();
+        foreach ( $wpdb->bpi_queries as $query ) {
+            if ( preg_match( "/LIKE '(.*)'\$/", $query, $m ) ) {
+                // Drop the escape backslashes and the trailing wildcard.
+                $prefixes[] = rtrim( str_replace( '\\', '', $m[1] ), '%' );
+            }
+        }
+        $this->assertNotEmpty( $prefixes );
+
+        foreach ( array( '_transient_' . $notice_key, '_transient_timeout_' . $notice_key ) as $option_name ) {
+            $matched = false;
+            foreach ( $prefixes as $prefix ) {
+                if ( str_starts_with( $option_name, $prefix ) ) {
+                    $matched = true;
+                }
+            }
+            $this->assertTrue( $matched, "No deactivation pattern matches {$option_name}" );
+        }
+    }
+
     public function test_activate_sets_delete_data_on_uninstall_default(): void {
         global $bpi_test_options;
         $bpi_test_options = array();

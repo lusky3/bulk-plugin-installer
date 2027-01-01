@@ -25,9 +25,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 class BPILogManager {
 
     /**
-     * Security verification failure message.
+     * Get the translated security verification failure message.
+     *
+     * @since 1.0.8
+     * @return string
      */
-    private const MSG_SECURITY_FAILED = 'Security verification failed. Please refresh the page and try again.';
+    private function securityFailedMessage(): string {
+        return __( 'Security verification failed. Please refresh the page and try again.', 'bulk-plugin-installer' );
+    }
 
     /**
      * Get the full table name including the WordPress prefix.
@@ -86,8 +91,7 @@ class BPILogManager {
     public function dropTable(): void {
         global $wpdb;
 
-        $table_name = $this->getTableName();
-        $wpdb->query( "DROP TABLE IF EXISTS {$table_name}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}bpi_log" );
     }
 
     /**
@@ -145,17 +149,16 @@ class BPILogManager {
     public function getEntries( int $limit = 50, int $offset = 0 ): array {
         global $wpdb;
 
-        $table_name = $this->getTableName();
-        $limit      = absint( $limit );
-        $offset     = absint( $offset );
+        $limit  = absint( $limit );
+        $offset = absint( $offset );
 
-        $query = $wpdb->prepare(
-            "SELECT * FROM {$table_name} ORDER BY timestamp DESC LIMIT %d OFFSET %d", // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-            $limit,
-            $offset
+        $results = $wpdb->get_results(
+            $wpdb->prepare(
+                "SELECT * FROM {$wpdb->prefix}bpi_log ORDER BY timestamp DESC LIMIT %d OFFSET %d",
+                $limit,
+                $offset
+            )
         );
-
-        $results = $wpdb->get_results( $query );
 
         return is_array( $results ) ? $results : array();
     }
@@ -168,8 +171,7 @@ class BPILogManager {
     public function clear(): void {
         global $wpdb;
 
-        $table_name = $this->getTableName();
-        $wpdb->query( "TRUNCATE TABLE {$table_name}" ); // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+        $wpdb->query( "TRUNCATE TABLE {$wpdb->prefix}bpi_log" );
     }
 
     /**
@@ -182,7 +184,7 @@ class BPILogManager {
     public function handleGetLog(): void {
         if ( ! isset( $_GET['_wpnonce'] ) && ! isset( $_POST['_wpnonce'] ) ) {
             wp_send_json_error(
-                array( 'message' => __( self::MSG_SECURITY_FAILED, 'bulk-plugin-installer' ) ),
+                array( 'message' => $this->securityFailedMessage() ),
                 403
             );
             return;
@@ -191,7 +193,7 @@ class BPILogManager {
         $nonce = isset( $_GET['_wpnonce'] ) ? wp_unslash( $_GET['_wpnonce'] ) : wp_unslash( $_POST['_wpnonce'] );
         if ( ! wp_verify_nonce( $nonce, 'bpi_get_log' ) ) {
             wp_send_json_error(
-                array( 'message' => __( self::MSG_SECURITY_FAILED, 'bulk-plugin-installer' ) ),
+                array( 'message' => $this->securityFailedMessage() ),
                 403
             );
             return;
@@ -223,7 +225,7 @@ class BPILogManager {
     public function handleClearLog(): void {
         if ( ! isset( $_POST['_wpnonce'] ) || ! wp_verify_nonce( wp_unslash( $_POST['_wpnonce'] ), 'bpi_clear_log' ) ) {
             wp_send_json_error(
-                array( 'message' => __( self::MSG_SECURITY_FAILED, 'bulk-plugin-installer' ) ),
+                array( 'message' => $this->securityFailedMessage() ),
                 403
             );
             return;

@@ -221,7 +221,7 @@ class GithubUpdaterTest extends TestCase {
 
         $result = $this->updater->getLatestRelease();
 
-        $this->assertSame( '5.8', $result['requires'] );
+        $this->assertSame( '5.9', $result['requires'] );
         $this->assertSame( '8.3', $result['requires_php'] );
         $this->assertSame( '', $result['tested'] );
     }

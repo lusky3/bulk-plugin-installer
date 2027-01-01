@@ -42,6 +42,13 @@ $wpdb = new class {
     public int $insert_id = 0; // NOSONAR
 
     /**
+     * Every query passed to query(), for test assertions.
+     *
+     * @var array
+     */
+    public array $bpi_queries = array(); // NOSONAR
+
+    /**
      * Whether the log table has been "created".
      *
      * @var bool
@@ -53,6 +60,7 @@ $wpdb = new class {
      * @return int|bool Number of rows affected or false on error.
      */
     public function query( string $query ) {
+        $this->bpi_queries[] = $query;
         // Handle DROP TABLE.
         if ( stripos( $query, 'DROP TABLE' ) !== false ) {
             $this->bpi_log_rows        = array();

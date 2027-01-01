@@ -29,16 +29,6 @@ class BPIProfileManager {
     const OPTION_KEY = 'bpi_profiles';
 
     /**
-     * Security verification failure message.
-     */
-    private const MSG_SECURITY_FAILED = 'Security verification failed.';
-
-    /**
-     * Permission denied message.
-     */
-    private const MSG_PERMISSION_DENIED = 'You do not have permission to manage profiles.';
-
-    /**
      * Save a profile with the given name and plugin list.
      *
      * @since 1.0.0
@@ -222,6 +212,26 @@ class BPIProfileManager {
     }
 
     /**
+     * Get the translated security verification failure message.
+     *
+     * @since 1.0.8
+     * @return string
+     */
+    private function securityFailedMessage(): string {
+        return __( 'Security verification failed.', 'bulk-plugin-installer' );
+    }
+
+    /**
+     * Get the translated permission denied message.
+     *
+     * @since 1.0.8
+     * @return string
+     */
+    private function permissionDeniedMessage(): string {
+        return __( 'You do not have permission to manage profiles.', 'bulk-plugin-installer' );
+    }
+
+    /**
      * Verify nonce and capability for an AJAX request.
      *
      * Sends a JSON error response and returns false if verification fails.
@@ -235,7 +245,7 @@ class BPIProfileManager {
 
         if ( ! isset( $input['_wpnonce'] ) || ! wp_verify_nonce( wp_unslash( $input['_wpnonce'] ), $nonce_action ) ) {
             wp_send_json_error(
-                array( 'message' => __( self::MSG_SECURITY_FAILED, 'bulk-plugin-installer' ) ),
+                array( 'message' => $this->securityFailedMessage() ),
                 403
             );
             return false;
@@ -243,7 +253,7 @@ class BPIProfileManager {
 
         if ( ! current_user_can( 'install_plugins' ) ) {
             wp_send_json_error(
-                array( 'message' => __( self::MSG_PERMISSION_DENIED, 'bulk-plugin-installer' ) ),
+                array( 'message' => $this->permissionDeniedMessage() ),
                 403
             );
             return false;
