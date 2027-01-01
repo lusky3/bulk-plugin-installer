@@ -29,7 +29,9 @@ jobs:
   plugin-check:
     name: WordPress Plugin Check
     runs-on: ubuntu-26.04
-    # Informational only — this plugin is distributed via GitHub, not wordpress.org.
+    # One error is expected and has no fix: `plugin_updater_detected` in class-bpi-github-updater.php.
+    # The rule bans every updater outside WordPress.org, and this plugin updates from GitHub.
+    # Any other error means a regression: read the log.
     continue-on-error: true
     steps:
       - name: Checkout code

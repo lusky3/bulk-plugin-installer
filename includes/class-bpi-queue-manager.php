@@ -199,14 +199,15 @@ class BPIQueueManager {
         $dir = self::getTempDir();
         wp_mkdir_p( $dir );
 
+        $fs     = ( new BPIFilesystem() )->direct();
         $guards = array(
             'index.php'  => "<?php\n// Silence is golden.\n",
             '.htaccess'  => "# Queued plugin ZIPs are private.\n<IfModule mod_authz_core.c>\n\tRequire all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n\tOrder deny,allow\n\tDeny from all\n</IfModule>\n",
             'web.config' => "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<configuration><system.webServer><authorization><deny users=\"*\" /></authorization></system.webServer></configuration>\n",
         );
         foreach ( $guards as $name => $contents ) {
-            if ( ! file_exists( $dir . $name ) ) {
-                file_put_contents( $dir . $name, $contents ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents
+            if ( ! $fs->exists( $dir . $name ) ) {
+                $fs->put_contents( $dir . $name, $contents );
             }
         }
 
@@ -276,10 +277,11 @@ class BPIQueueManager {
      * @param array $queue Queue items that remain.
      */
     private static function touchQueuedZips( array $queue ): void {
+        $fs = ( new BPIFilesystem() )->direct();
         foreach ( $queue as $item ) {
             $real = self::resolveQueuedZip( (string) ( $item['file_path'] ?? '' ) );
             if ( '' !== $real ) {
-                touch( $real ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_touch -- No WP_Filesystem equivalent; refreshes the age of a file this plugin owns.
+                $fs->touch( $real );
             }
         }
     }

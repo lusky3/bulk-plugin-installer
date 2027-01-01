@@ -350,14 +350,15 @@ class BulkPluginInstaller {
 
         // Remove temporary backup files.
         $backup_dir = WP_CONTENT_DIR . '/bpi-backups';
+        $filesystem = new BPIFilesystem();
         if ( is_dir( $backup_dir ) ) {
-            $this->recursiveRmdir( $backup_dir );
+            $filesystem->deleteTree( $backup_dir );
         }
 
         // Clean up bpi-tmp upload directory.
         $tmp_dir = wp_upload_dir()['basedir'] . '/bpi-tmp';
         if ( is_dir( $tmp_dir ) ) {
-            $this->recursiveRmdir( $tmp_dir );
+            $filesystem->deleteTree( $tmp_dir );
         }
 
         // Clear the expired backup cleanup cron.
@@ -369,34 +370,6 @@ class BulkPluginInstaller {
      *
      * Removes all options, drops the log table, and deletes backup files.
      */
-
-    /**
-     * Recursively remove a directory and its contents.
-     *
-     * @param string $dir   Path to the directory to remove.
-     * @param int    $depth Current recursion depth (safety limit: 50).
-     */
-    private function recursiveRmdir( string $dir, int $depth = 0 ): void {
-        if ( $depth > 50 || ! is_dir( $dir ) ) {
-            return;
-        }
-
-        $items = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator( $dir, \RecursiveDirectoryIterator::SKIP_DOTS ),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        $items->setMaxDepth( 50 - $depth );
-
-        foreach ( $items as $item ) {
-            if ( $item->isDir() ) {
-                rmdir( $item->getRealPath() );
-            } else {
-                unlink( $item->getRealPath() );
-            }
-        }
-
-        rmdir( $dir );
-    }
 }
 
 // Initialize the plugin (only when running within WordPress).
