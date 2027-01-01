@@ -214,7 +214,7 @@ class FilesystemTest extends TestCase {
         $stored = glob( \BPIQueueManager::getTempDir() . 'core-upload-*.zip' );
         $this->assertNotEmpty( $stored );
         foreach ( $stored as $file ) {
-            unlink( $file );
+            wp_delete_file( $file );
         }
     }
 

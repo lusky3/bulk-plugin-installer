@@ -240,8 +240,8 @@ class BPIBulkUploader {
             remove_filter( 'upload_dir', $dir_filter );
         }
 
-        if ( ! is_array( $result ) || isset( $result['error'] ) || empty( $result['file'] ) ) {
-            $message = is_array( $result ) ? (string) ( $result['error'] ?? '' ) : '';
+        if ( isset( $result['error'] ) || empty( $result['file'] ) ) {
+            $message = (string) ( $result['error'] ?? '' );
             if ( '' !== $message ) {
                 return array(
                     'error'  => $message, // WordPress explains why it refused the file.
