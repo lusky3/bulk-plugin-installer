@@ -29,8 +29,9 @@ jobs:
   plugin-check:
     name: WordPress Plugin Check
     runs-on: ubuntu-26.04
-    # Informational only — this plugin is distributed via GitHub, not wordpress.org.
-    continue-on-error: true
+    # The only rule allowed to be skipped is `plugin_updater_detected`, by the owner's decision.
+    # That rule covers plugins hosted on WordPress.org, and this plugin updates from GitHub.
+    # Remove the skip if a WordPress.org version is published.
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -55,3 +56,4 @@ jobs:
         with:
           build-dir: ${{ runner.temp }}/package/bulk-plugin-installer
           wp-version: 'latest'
+          ignore-codes: 'plugin_updater_detected'

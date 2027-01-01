@@ -1087,6 +1087,38 @@ if ( ! function_exists( 'wp_delete_file' ) ) {
     }
 }
 
+if ( ! function_exists( 'wp_handle_upload' ) ) {
+    /**
+     * Stub for wp_handle_upload().
+     *
+     * Honours the `upload_dir` filter and `unique_filename_callback` like core.
+     * A test can force a result with `$bpi_test_handle_upload_result`.
+     *
+     * @param array $file      Entry of $_FILES.
+     * @param array $overrides Overrides.
+     * @return array Upload data or an `error` entry.
+     */
+    function wp_handle_upload( array $file, array $overrides = array() ): array { // NOSONAR
+        global $bpi_test_handle_upload_result, $bpi_test_handle_upload_calls;
+        $bpi_test_handle_upload_calls[] = array( 'file' => $file, 'overrides' => $overrides );
+        if ( is_array( $bpi_test_handle_upload_result ?? null ) ) {
+            return $bpi_test_handle_upload_result;
+        }
+        $dirs = apply_filters( 'upload_dir', wp_upload_dir() );
+        $name = isset( $overrides['unique_filename_callback'] )
+            ? call_user_func( $overrides['unique_filename_callback'], $dirs['path'], $file['name'], '.zip' )
+            : basename( $file['name'] );
+        if ( ! is_dir( $dirs['path'] ) ) {
+            mkdir( $dirs['path'], 0755, true );
+        }
+        $dest = $dirs['path'] . '/' . $name;
+        if ( ! copy( $file['tmp_name'], $dest ) ) {
+            return array( 'error' => 'The uploaded file could not be moved.' );
+        }
+        return array( 'file' => $dest, 'url' => $dirs['url'] . '/' . $name, 'type' => 'application/zip' );
+    }
+}
+
 if ( ! function_exists( 'wp_upload_dir' ) ) {
     /**
      * Stub for wp_upload_dir().
@@ -1714,3 +1746,47 @@ if ( ! class_exists( 'WP_CLI' ) ) {
 
 // Load WP_CLI\Utils namespace stubs from a separate file.
 require_once __DIR__ . '/wp-cli-utils-stubs.php'; // NOSONAR
+
+
+if ( ! class_exists( 'WP_Filesystem_Base', false ) ) {
+    /**
+     * Stub for core's WP_Filesystem_Base.
+     */
+    abstract class WP_Filesystem_Base {} // NOSONAR
+}
+
+if ( ! class_exists( 'WP_Filesystem_Direct', false ) ) {
+    /**
+     * Stub for core's WP_Filesystem_Direct: the same PHP calls as core.
+     */
+    class WP_Filesystem_Direct extends WP_Filesystem_Base { // NOSONAR
+        public function __construct( $arg = null ) {} // NOSONAR
+
+        public function exists( $path ) {
+            return @file_exists( $path );
+        }
+
+        public function is_writable( $path ) {
+            return @is_writable( $path );
+        }
+
+        public function rmdir( $path, $recursive = false ) {
+            return @rmdir( untrailingslashit( $path ) );
+        }
+
+        public function move( $source, $destination, $overwrite = false ) {
+            if ( ! $overwrite && $this->exists( $destination ) ) {
+                return false;
+            }
+            return @rename( $source, $destination );
+        }
+
+        public function put_contents( $file, $contents, $mode = false ) {
+            return false !== @file_put_contents( $file, $contents );
+        }
+
+        public function touch( $file, $time = 0, $atime = 0 ) {
+            return @touch( $file, $time ?: time(), $atime ?: time() );
+        }
+    }
+}

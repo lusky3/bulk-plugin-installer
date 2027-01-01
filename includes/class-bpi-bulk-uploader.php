@@ -134,14 +134,12 @@ class BPIBulkUploader {
         // ZIPs, and use a random name so a queued (possibly paid) plugin cannot be guessed.
         BPIQueueManager::ensureProtectedTempDir();
 
-        $dest_path = BPIQueueManager::newZipPath( $slug );
-        if ( ! move_uploaded_file( $file_path, $dest_path ) && ! copy( $file_path, $dest_path ) ) {
-            wp_send_json_error(
-                array( 'message' => __( 'Failed to save uploaded file.', 'bulk-plugin-installer' ) ),
-                500
-            );
+        $stored = $this->storeUpload( $file, $slug );
+        if ( isset( $stored['error'] ) ) {
+            wp_send_json_error( array( 'message' => $stored['error'] ), $stored['status'] );
             return;
         }
+        $dest_path = $stored['file'];
 
         // Determine install vs update.
         if ( ! function_exists( 'get_plugins' ) ) {
@@ -199,6 +197,65 @@ class BPIBulkUploader {
                 'queue_size'    => $queue_manager->getTotalSize(),
             )
         );
+    }
+
+    /**
+     * Move the uploaded ZIP into the private queue folder through WordPress.
+     *
+     * Uses `wp_handle_upload()` with the same options as core's own plugin
+     * upload, so the size rules apply (on multisite the network's upload
+     * limit). The file type list is skipped, as core does, because the ZIP was
+     * already validated and a site may leave ZIP out of its allowed types. The folder and the random file name are set
+     * for this one call with a temporary `upload_dir` filter, which is
+     * removed again on every path.
+     *
+     * @since 1.0.8
+     *
+     * @param array  $file Entry of `$_FILES`.
+     * @param string $slug Plugin slug.
+     * @return array `file` with the stored path, or `error` and `status` with the reason.
+     */
+    private function storeUpload( array $file, string $slug ): array {
+        $temp_dir = rtrim( BPIQueueManager::getTempDir(), '/\\' );
+        $name     = basename( BPIQueueManager::newZipPath( $slug ) );
+
+        $dir_filter = static function ( array $dirs ) use ( $temp_dir ): array {
+            $dirs['path']   = $temp_dir;
+            $dirs['url']    = trailingslashit( $dirs['baseurl'] ) . 'bpi-tmp';
+            $dirs['subdir'] = '/bpi-tmp';
+            $dirs['error']  = false;
+            return $dirs;
+        };
+
+        add_filter( 'upload_dir', $dir_filter );
+        try {
+            $result = wp_handle_upload(
+                $file,
+                array(
+                    'test_form'                => false,
+                    'test_type'                => false, // Like core's plugin upload: the ZIP was already validated.
+                    'unique_filename_callback' => static fn(): string => $name,
+                )
+            );
+        } finally {
+            remove_filter( 'upload_dir', $dir_filter );
+        }
+
+        if ( isset( $result['error'] ) || empty( $result['file'] ) ) {
+            $message = (string) ( $result['error'] ?? '' );
+            if ( '' !== $message ) {
+                return array(
+                    'error'  => $message, // WordPress explains why it refused the file.
+                    'status' => 400,
+                );
+            }
+            return array(
+                'error'  => __( 'Failed to save uploaded file.', 'bulk-plugin-installer' ),
+                'status' => 500,
+            );
+        }
+
+        return array( 'file' => (string) $result['file'] );
     }
 
     /**

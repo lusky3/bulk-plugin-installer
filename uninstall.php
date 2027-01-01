@@ -52,43 +52,17 @@ $wpdb->query( $wpdb->prepare(
     $wpdb->esc_like( '_transient_timeout_bpi_admin_notice' ) . '%'
 ) );
 
-// Remove backup files.
-$backup_dir = WP_CONTENT_DIR . '/bpi-backups';
+// Remove backup files and temporary upload files. The plugin is not loaded here.
+require_once __DIR__ . '/includes/class-bpi-filesystem.php';
+
+$bpi_filesystem = new BPIFilesystem();
+$backup_dir     = WP_CONTENT_DIR . '/bpi-backups';
 if ( is_dir( $backup_dir ) ) {
-    $items = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator( $backup_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
-        RecursiveIteratorIterator::CHILD_FIRST
-    );
-    $items->setMaxDepth( 50 );
-
-    foreach ( $items as $item ) {
-        if ( $item->isDir() ) {
-            rmdir( $item->getRealPath() );
-        } else {
-            unlink( $item->getRealPath() );
-        }
-    }
-
-    rmdir( $backup_dir );
+    $bpi_filesystem->deleteTree( $backup_dir );
 }
 
-// Remove temporary upload files.
 $upload_dir = wp_upload_dir();
 $tmp_dir    = trailingslashit( $upload_dir['basedir'] ) . 'bpi-tmp';
 if ( is_dir( $tmp_dir ) ) {
-    $items = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator( $tmp_dir, RecursiveDirectoryIterator::SKIP_DOTS ),
-        RecursiveIteratorIterator::CHILD_FIRST
-    );
-    $items->setMaxDepth( 50 );
-
-    foreach ( $items as $item ) {
-        if ( $item->isDir() ) {
-            rmdir( $item->getRealPath() );
-        } else {
-            unlink( $item->getRealPath() );
-        }
-    }
-
-    rmdir( $tmp_dir );
+    $bpi_filesystem->deleteTree( $tmp_dir );
 }

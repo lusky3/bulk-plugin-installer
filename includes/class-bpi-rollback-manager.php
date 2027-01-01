@@ -27,6 +27,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 class BPIRollbackManager {
 
     /**
+     * Filesystem helper, created on first use.
+     *
+     * @var BPIFilesystem|null
+     */
+    private ?BPIFilesystem $filesystem = null;
+
+    /**
      * Create a backup of a plugin directory.
      *
      * Copies the entire plugin directory to `wp-content/bpi-backups/`
@@ -441,7 +448,7 @@ class BPIRollbackManager {
      * @since 1.0.7
      */
     protected function isWritableDir( string $path ): bool {
-        return is_writable( $path );
+        return $this->filesystem()->direct()->is_writable( $path );
     }
 
     /**
@@ -454,7 +461,7 @@ class BPIRollbackManager {
      * @since 1.0.7
      */
     protected function renameDir( string $from, string $to ): bool {
-        return rename( $from, $to );
+        return $this->filesystem()->direct()->move( $from, $to, false );
     }
 
     /**
@@ -464,12 +471,27 @@ class BPIRollbackManager {
      * @return bool True on success.
      */
     protected function deleteDir( string $path ): bool {
-        return $this->recursiveDelete( $path );
+        return $this->filesystem()->deleteTree( $path );
     }
 
     // ------------------------------------------------------------------
     // Private helpers
     // ------------------------------------------------------------------
+
+    /**
+     * Get the filesystem helper.
+     *
+     * @since 1.0.8
+     *
+     * @return BPIFilesystem Filesystem helper.
+     */
+    private function filesystem(): BPIFilesystem {
+        if ( null === $this->filesystem ) {
+            $this->filesystem = new BPIFilesystem();
+        }
+
+        return $this->filesystem;
+    }
 
     /**
      * Recursively copy a directory tree.
@@ -522,35 +544,5 @@ class BPIRollbackManager {
         }
 
         return true;
-    }
-
-    /**
-     * Recursively delete a directory tree.
-     *
-     * @param string $path Directory path.
-     * @return bool True on success.
-     */
-    private function recursiveDelete( string $path ): bool {
-        if ( ! is_dir( $path ) ) {
-            return false;
-        }
-
-        $iterator = new \RecursiveIteratorIterator(
-            new \RecursiveDirectoryIterator( $path, \RecursiveDirectoryIterator::SKIP_DOTS ),
-            \RecursiveIteratorIterator::CHILD_FIRST
-        );
-        $iterator->setMaxDepth( 50 );
-
-        foreach ( $iterator as $item ) {
-            $success = $item->isDir()
-                ? rmdir( $item->getPathname() )
-                : unlink( $item->getPathname() );
-
-            if ( ! $success ) {
-                return false;
-            }
-        }
-
-        return rmdir( $path );
     }
 }
