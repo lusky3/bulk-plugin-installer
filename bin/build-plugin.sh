@@ -21,6 +21,22 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mkdir -p "$1"
 BUILD_DIR="$(cd "$1" && pwd)/${PLUGIN_DIR}"
 
+# Never clear a folder that is, or contains, the repository itself.
+REAL_ROOT="$(cd "${ROOT}" && pwd -P)"
+REAL_OUT="$(cd "$1" && pwd -P)"
+case "${REAL_ROOT}/" in
+  "${REAL_OUT}/"* )
+    echo "Refusing to build into ${REAL_OUT}: it contains the repository." >&2
+    exit 1
+    ;;
+esac
+case "${REAL_OUT}/${PLUGIN_DIR}/" in
+  "${REAL_ROOT}/" )
+    echo "Refusing to build into the repository root." >&2
+    exit 1
+    ;;
+esac
+
 rm -rf "${BUILD_DIR}"
 mkdir -p "${BUILD_DIR}"
 

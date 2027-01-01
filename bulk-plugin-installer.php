@@ -335,8 +335,8 @@ class BulkPluginInstaller {
             '_transient_timeout_bpi_queue_',
             '_transient_bpi_batch_',
             '_transient_timeout_bpi_batch_',
-            '_transient_bpi_admin_notice_',
-            '_transient_timeout_bpi_admin_notice_',
+            '_transient_bpi_admin_notice',
+            '_transient_timeout_bpi_admin_notice',
         );
 
         foreach ( $patterns as $prefix ) {

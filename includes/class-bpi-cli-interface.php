@@ -327,7 +327,7 @@ class BPICLIInterface {
             if ( $dry_run ) {
                 \WP_CLI::log(
                     sprintf(
-                        /* translators: 1: action, 2: plugin name */
+                        /* translators: %1$s: action (update or install), %2$s: plugin name. */
                         __( 'Dry run: would %1$s "%2$s".', 'bulk-plugin-installer' ),
                         $action_label,
                         $name
